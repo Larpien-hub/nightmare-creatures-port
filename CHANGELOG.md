@@ -4,6 +4,30 @@ All notable changes to this project. Newest first.
 
 ## After Phase 8
 
+### 2026-12-22: player installer
+- `port/installer/installer.c` + `installer.rc`, built by `port/build.py installer` into
+  `port/build/NightmareCreaturesPort-Setup.exe` (one file, about 620 KB, no administrator rights).
+  It carries only the port's own `WINMM.dll` and `ncport.ini`. From the player's CD, `.cue`/`.bin`
+  or `.iso` image, or a folder with the CD's files, it copies the game and its films, checks that
+  `NC.EXE` is 1.0 by SHA-256, writes the music as `MUSIC\trackNN.wav` (from an image, or from a
+  CD drive by raw read), gets dgVoodoo2 2.87.6 from its official release (SHA-256 checked;
+  unpacked with Windows' tar.exe; full screen, `stretched_ar`, `AppControlledScreenMode = false`,
+  no watermark), and makes shortcuts. Uninstall removes what `ncport_files.txt` lists and keeps
+  saves and settings. Command-line mode `/install` / `/uninstall` for tests.
+- Music from the 2011 rebuild of the CD image: each song's first sound is measured around its
+  track mark; when most marks are 100-160 sectors late, tracks 3-25 start 140 sectors earlier.
+  CONFIRMED: 23 of 23 detected; the PS1 master's songs then begin 0.032 s into each file (tracks
+  3, 8, 11, 24, 25 compared), and no track ends with the next song's start.
+- CONFIRMED by test (2026-12-22): from the PC `.cue` image, 527 game files and 4 films identical to
+  `docs/hashes/work_win_iso_disc.tsv`, 24 tracks, 19 s; the game starts from the new folder (port
+  loaded, NC.EXE 1.0, 24 music files, 4 of 4 films, run `win_iso_installer_01`); from a folder;
+  a wrong `NC.EXE` refused; the dgVoodoo2 download; shortcuts; uninstall (a file of the user's
+  kept). Music from a physical CD drive: **not tested** (no drive here).
+- `docs/PLAYER_GUIDE.md` (install, play, report, uninstall, known limits), a GitHub bug-report
+  form (`.github/ISSUE_TEMPLATE/`), release notes `docs/releases/0.1.0.md`; the public README
+  points players to the Releases page. `tools/port/run_game.py` takes another game folder from
+  `NCPORT_GAME`. The snapshot scan reads `.yml` and `.rc` files too.
+
 ### 2026-12-22: public snapshot
 - `docs/PUBLISH_CHECK.md`: read-only audit of all commits before publishing (no game data, no
   decompiled code, no personal details; the notes naming the private source copies must stay out).

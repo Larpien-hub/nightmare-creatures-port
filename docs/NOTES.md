@@ -2,6 +2,13 @@
 
 ## Where we are
 
+* **Player installer (2026-12-22)**: `port/build.py installer` builds
+  `port/build/NightmareCreaturesPort-Setup.exe` (source `port/installer/`; CHANGELOG has what it
+  does and the tests). Release flow: build `winmm` then `installer`, the user uploads the exe to a
+  GitHub Release with `docs/releases/<version>.md` as the text (fill in its SHA-256). Players need
+  the repo to be Public. Open: music from a physical CD drive is untested; the installer does not
+  build Manche Tube, the partner levels or the attract demos (Python tools); the exe is unsigned
+  (SmartScreen warning).
 * **After Phase 8 (2026-12-22): public snapshot on GitHub, still Private**:
   `https://github.com/Larpien-hub/nightmare-creatures-port` (commit `b79011f`, pushed by the user).
   `tools/publish/snapshot.py "E:\Nightmare creatures Public"` rebuilds it from HEAD; commit and push

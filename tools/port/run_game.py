@@ -119,7 +119,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "tools", "port"))
 import test_install  # noqa: E402
 
-GAME = test_install.GAME
+# NCPORT_GAME: run another install of the port instead (for example one made by the player installer)
+GAME = os.environ.get("NCPORT_GAME") or test_install.GAME
 OUT = os.path.join(ROOT, "reference", "captures", "win_iso")  # the version ID, as for the PS1
 LOOPBACK = os.path.join(ROOT, "port", "build", "loopback.exe")
 WM_CLOSE = 0x0010

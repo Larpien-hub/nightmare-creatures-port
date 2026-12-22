@@ -23,6 +23,9 @@ Commands
             is copied. Run it again only when the list should follow another Windows version.
   winmm     compile port/build/WINMM.dll and the test program port/build/proxytest.exe with Visual
             Studio's 32-bit C compiler (found with vswhere). port/build/ is not in git.
+  installer compile port/build/NightmareCreaturesPort-Setup.exe, the player's installer
+            (port/installer/installer.c). It carries port/build/WINMM.dll and the default
+            ncport.ini inside it, so run "winmm" first. No game files go into it.
   test      run proxytest.exe: it loads port/build/WINMM.dll next to the system's winmm.dll,
             checks that every export is there under its name and ordinal, and that calls through
             both give the same answers; it checks the music from files with three short, quiet
@@ -227,6 +230,24 @@ def cmd_tools(_args):
     return 0
 
 
+def cmd_installer(_args):
+    if not os.path.isfile(os.path.join(BUILD, "WINMM.dll")):
+        print("no port/build/WINMM.dll: run 'winmm' first")
+        return 1
+    src = r"port\installer"
+    if run_msvc("installer", [
+            # the resource file names its files from the project root, where cmd runs
+            rf"rc /nologo /fo port\build\obj\installer.res {src}\installer.rc",
+            rf"cl /nologo /W4 /O2 /MT /Foport\build\obj\ {src}\installer.c port\build\obj\installer.res "
+            r"/Feport\build\NightmareCreaturesPort-Setup.exe /link /MACHINE:X86 /SUBSYSTEM:WINDOWS "
+            r"/MANIFEST:EMBED /MANIFESTUAC:level='asInvoker' "
+            r"user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib ole32.lib urlmon.lib bcrypt.lib"]):
+        print("build FAILED")
+        return 1
+    print(r"built port\build\NightmareCreaturesPort-Setup.exe")
+    return 0
+
+
 def cmd_test(_args):
     exe = os.path.join(BUILD, "proxytest.exe")
     if not os.path.isfile(exe):
@@ -241,11 +262,12 @@ def main():
     p = sub.add_parser("exports", help="generate the export list from this PC's 32-bit winmm.dll")
     p.add_argument("--source", default=SYSTEM_WINMM)
     sub.add_parser("winmm", help="compile port/build/WINMM.dll and proxytest.exe")
+    sub.add_parser("installer", help="compile the player's installer port/build/NightmareCreaturesPort-Setup.exe")
     sub.add_parser("test", help="check the built DLL against the system's winmm.dll")
     sub.add_parser("tools", help="compile the C tools: port/build/loopback.exe, regprobe.exe, winekeys.exe")
     args = ap.parse_args()
     return {"exports": cmd_exports, "winmm": cmd_winmm, "test": cmd_test,
-            "tools": cmd_tools}[args.cmd](args)
+            "tools": cmd_tools, "installer": cmd_installer}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,69 @@
+name: Bug report
+description: Something went wrong while installing or playing with the port
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Please never attach game files (NC.EXE, maps, films, music, disc images): only logs, screenshots or videos.
+        The two logs are plain text in the game folder. They contain folder paths, which may include your Windows user name: edit it out first if you like.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you saw or heard, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: Level, what you did just before, and whether it happens every time.
+      placeholder: |
+        1. Level 3, Hyde Park, right after the first gate
+        2. Pressed F5 (quick save)
+        3. The game froze. It happens every time.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - While installing
+        - Starting the game
+        - Menus or Port Options
+        - Playing a level
+        - Films
+        - Music or sound
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: options
+    attributes:
+      label: Port Options you had turned on
+      description: '"None" if you left everything as installed.'
+  - type: input
+    id: system
+    attributes:
+      label: Windows version and graphics card
+      placeholder: Windows 11 23H2, NVIDIA GeForce RTX 3060
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: What did you install from?
+      options:
+        - CD in a drive
+        - .cue + .bin image
+        - .iso image
+        - A folder with the CD's files
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Drag ncport.log (copy it right after the bug, as each start replaces it) and install.log here. Screenshots or a video help too.
+    validations:
+      required: true

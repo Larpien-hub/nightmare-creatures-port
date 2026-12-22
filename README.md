@@ -14,8 +14,18 @@ default is the game as it was released.
 >
 > Not affiliated with or endorsed by Kalisto, Activision or any rights holder.
 
-**Status: work in progress.** Everything below is built and checked with scripted test runs and
-recordings. Full playthroughs by people are still to come, and there is no one-click installer yet.
+**Status: first player test.** Everything below is built and checked with scripted test runs and
+recordings. Full playthroughs by people are still to come, and that is where you come in.
+
+## Playing it
+
+1. Download **`NightmareCreaturesPort-Setup.exe`** from the [Releases](../../releases) page.
+2. Run it (if Windows warns that it is unsigned: **More info > Run anyway**), choose your CD,
+   disc image or game folder, and click **Install**.
+3. Play, and please [report every bug](../../issues/new/choose) you find, with the two log files
+   the form asks for.
+
+The [player guide](docs/PLAYER_GUIDE.md) has the details, the known limits, and how to uninstall.
 
 ## What it does
 
@@ -47,7 +57,7 @@ recordings. Full playthroughs by people are still to come, and there is no one-c
 * Most switches are in a **Port Options** page inside the game's own menus; the rest are in
   `ncport.ini` ([`docs/PROXY.md`](docs/PROXY.md) lists every key).
 
-## Building and trying it (developers, for now)
+## Building it (developers)
 
 Needs: Windows 10/11, Python 3, Git, and Visual Studio Build Tools with the 32-bit (x86) C compiler.
 
@@ -56,6 +66,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r tools\requirements.txt
 .venv\Scripts\python.exe -I port\build.py winmm
 .venv\Scripts\python.exe -I port\build.py test
+.venv\Scripts\python.exe -I port\build.py installer
 ```
 
 The test install (`tools/port/test_install.py`) is built from your own extracted CD. The tools
