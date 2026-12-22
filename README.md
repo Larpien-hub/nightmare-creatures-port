@@ -73,6 +73,17 @@ Everything learned about the game is written down, each finding marked **CONFIRM
 * `docs/engine/` and `docs/formats/`: how the engine and its files work.
 * [`CHANGELOG.md`](CHANGELOG.md): every change.
 
+## How this was made
+
+The code in this repository was written by an AI, Anthropic's Claude, working with me. I'm not a
+programmer. I set the goals and the rules (patch the original, never rebuild it; keep the
+original look; nothing that needs or shares game files), made the decisions, supplied and checked
+the game versions, and tested the results.
+
+That is also why the documentation is so detailed. Every finding is written down with how it was
+found and marked **CONFIRMED** (checked by running or reading the game) or **HYPOTHESIS** (still
+to check), so anyone can verify the work instead of taking it on trust. Corrections are welcome.
+
 ## Licence
 
 The code and documentation in this repository are under the MIT licence ([`LICENSE`](LICENSE)).

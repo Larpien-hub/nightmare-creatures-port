@@ -2,10 +2,11 @@
 
 ## Where we are
 
-* **After Phase 8 (2026-12-22): public snapshot ready, not pushed** (`docs/PUBLISH_CHECK.md`,
-  "Snapshot"): `tools/publish/snapshot.py "E:\Nightmare creatures Public"` rebuilds it from HEAD;
-  that folder is its own git repo (one commit, placeholder e-mail). Creating the GitHub repo and
-  pushing are the user's steps. The user's voiceover recording (3 takes) is cleaned in
+* **After Phase 8 (2026-12-22): public snapshot on GitHub, still Private**:
+  `https://github.com/Larpien-hub/nightmare-creatures-port` (commit `b79011f`, pushed by the user).
+  `tools/publish/snapshot.py "E:\Nightmare creatures Public"` rebuilds it from HEAD; commit and push
+  there (its remote signs in as Larpien-hub; author e-mail is the account's noreply address).
+  Making it Public is the user's call (`docs/PUBLISH_CHECK.md`, "Snapshot"). The user's voiceover recording (3 takes) is cleaned in
   `work/video/voice/`; cutting the short to it waits on a speech recognizer (user's OK) or a take pick.
 * **After Phase 8 (2026-12-19): project videos** (`docs/video/README.md`): `tools/video/make_video.py devlog|trailer`; trailer done with ElevenLabs voice + music (`work/video/trailer.mp4`), devlog with Windows' stand-in voice until more ElevenLabs credits (about 900 left this month, free tier). Check the music for singing before upload.
 * **After Phase 8 (2026-12-18): 2D through our renderer** (renderer.md 8.9): `[render] sharp_2d=1` (sprites / HUD / menu text and the loading pictures sharp-bilinear: crisp texels at 2-8x) and `[render] hud=edges` (wide modes: HUD groups in the outer thirds of the 4:3 area moved to the screen's edges, only in play: pause flag game_pref[0] & 0x40, menu 0 / 31-34 / 100+). 2D faces = one rhw > 10 for all vertices (~22.9; 3D never above 6, 32 captures). Both off by default; on Port Options page 8 "Modern Picture" (menu 12, 2026-12-19, run "pages 8b"; menu 23 is taken by the Extras films page). Runs "hud a-d". Open: a right-side HUD element and other in-play texts not seen yet; the software text overlay is still point-sampled from 640x480.
