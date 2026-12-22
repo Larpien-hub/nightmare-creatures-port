@@ -1,0 +1,16 @@
+# Scenes of win_iso_nocd_01 between black gaps (tools/capture/timeline.py),
+# in seconds of capture time. loop = which pass of the attract loop; label = the
+# same name for the same scene in every version (see tools/viewers/captures.html).
+# PC run "no CD 1" (docs/PC_RUNS.md): as run 2 (NC.EXE 1.0, dgVoodoo2 in a window, Direct3D,
+# no sound), but with no CD drive at all: our WINMM.dll's no_cd patch skips the CD check and
+# the films come from port/game/CRH (docs/PROXY.md). Named by eye from the contact sheet. The
+# scenes are run 2's (win_iso_handsoff_03.tsv), every border within 0.1 s of its time there.
+# The last scene is cut off by the end of the recording, so it is left unnamed.
+scene	start	end	loop	label
+2	0.93	15.58	1	publisher
+4	18.58	26.23	1	kalisto
+6	27.45	110.68	1	intro
+8	116.60	121.63	1	title
+10	121.70	123.32	1	menu 1
+12	124.55	132.22	2	kalisto
+14	133.42	214.57

@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controls - PS1, N64 and PC</title>
+<!--
+  Controls viewer.
+  Pure calculation and tables: it loads no game data. It shows how far the stick must be pushed before each
+  version walks, runs or turns, worked out from the thresholds read in the controller code
+  (GetControllers and the hero routine GT_PlayPerso on the PC, and their twins in the four PS1 programs and
+  the N64, plus the N64's own button translator), and which button does what in every version.
+  The numbers are CONFIRMED in the code; the stick model (how a push becomes a number) is an assumption,
+  explained on the page. Notes: docs/engine/controls.md.
+  Open through tools/viewers/serve.py (http://127.0.0.1:8765/controls.html).
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --surface:#ffffff; --panel:#f6f6f6; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --axis:#c2c2c2; --border:#dddddd;
+    --none:#e4e4e4;
+    --s1:#257de0; --s2:#f47230; --s3:#00b894;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface:#191919; --panel:#212121; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747; --border:#363636;
+    --none:#353535;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:16px 20px 40px; }
+  h1 { font-size:19px; margin:0 0 4px; font-weight:600; }
+  h2 { font-size:15px; margin:26px 0 0; font-weight:600; }
+  p { margin:6px 0; max-width:940px; }
+  .sub { color:var(--ink2); font-size:13px; margin:2px 0 8px; }
+  code { font:12px Consolas, monospace; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; margin:12px 0 4px; font-size:13px; }
+  .toolbar label { color:var(--ink2); }
+  .toolbar b { color:var(--ink); display:inline-block; min-width:2.6em; }
+  input[type=range] { vertical-align:middle; width:200px; }
+  button { font:inherit; font-size:13px; color:var(--ink); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:3px 10px; cursor:pointer; }
+  button[aria-pressed="true"] { border-color:var(--ink2); }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 20px; margin:10px 0 0; padding:0; list-style:none; font-size:13px; }
+  .legend li { display:flex; align-items:center; gap:7px; }
+  .blk { width:14px; height:14px; border-radius:3px; display:inline-block; flex:none; }
+  .chart { position:relative; }
+  svg { display:block; width:100%; overflow:visible; }
+  svg text { fill:var(--ink2); font-size:12px; font-family:system-ui, "Segoe UI", sans-serif; }
+  svg .lab { fill:var(--ink); }
+  svg .grp { fill:var(--ink); font-weight:600; font-size:13px; }
+  svg .seg { paint-order:stroke; stroke:var(--surface); stroke-width:4px; stroke-linejoin:round; pointer-events:none; }
+  .tip { position:absolute; pointer-events:none; background:var(--surface); color:var(--ink); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px #0004; max-width:380px; display:none; z-index:2; }
+  .tip .head { color:var(--ink2); margin-bottom:3px; }
+  .tip .row { display:flex; align-items:center; gap:7px; }
+  #mapping, #readout, #table { overflow-x:auto; }
+  table { border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--grid); padding:5px 9px; text-align:left; vertical-align:top; }
+  th { color:var(--ink2); font-weight:600; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .readout td:first-child { white-space:nowrap; }
+  .map td:first-child { white-space:nowrap; font-weight:600; }
+  .map td.none { color:var(--ink2); }
+  .rules { border:1px solid var(--border); border-radius:8px; padding:2px 16px 10px; margin-top:26px; background:var(--panel); }
+  .rules ul { margin:6px 0; padding-left:20px; }
+  .rules li { margin:5px 0; max-width:920px; }
+  .tag { font-size:11px; font-weight:600; letter-spacing:.02em; border:1px solid var(--ink2); border-radius:4px; padding:0 4px; color:var(--ink2); white-space:nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Controls: PS1, N64 and PC</h1>
+  <p class="sub">How the six programs read the stick and the buttons, worked out from their controller code
+    (<code>GetControllers</code> and the hero routine <code>GT_PlayPerso</code> on the PC, their twins in the four
+    PS1 programs and the N64, and the N64's button translator). No game data is loaded.
+    Notes: <code>docs/engine/controls.md</code>.</p>
+
+  <div class="toolbar">
+    <label for="push">Stick pushed</label>
+    <input id="push" type="range" min="0" max="100" step="1" value="60" aria-describedby="pushv">
+    <b id="pushv">60%</b>
+    <label><input id="diag" type="checkbox"> diagonal push (forward and sideways at once)</label>
+    <button id="tableBtn" aria-pressed="false">Table view</button>
+    <button id="themeBtn" title="Switch between light and dark">Light / dark</button>
+  </div>
+  <ul class="legend" id="legend"></ul>
+
+  <section id="charts">
+    <h2>1. How far the stick must go</h2>
+    <p class="sub">Each bar runs from the stick at rest (0%) to a full push (100%) in one direction. The colour says
+      what the version does at that push. The dashed line is the slider. With "diagonal push" ticked, the PS1 and
+      the PC see about 71% of the push on each axis (a round stick range), while the N64 stretches its stick's
+      range to a square first.</p>
+    <div class="chart" id="c1"></div>
+  </section>
+
+  <section id="tableView" hidden>
+    <h2>1. The zones as numbers</h2>
+    <div id="table"></div>
+  </section>
+
+  <h2>2. What each version does at this push</h2>
+  <p class="sub">Updated by the slider. A digital pad, the d-pad or a key is always a full push: walking then means
+    holding Block, in every version.</p>
+  <div id="readout"></div>
+
+  <h2>3. Which button does what</h2>
+  <p class="sub">Every version uses the same internal buttons (the PS1 controller's), so an action always means the same
+    thing; only the physical button behind it differs. PC: the defaults of a first start; all nine actions can be
+    reassigned in SetUp Controls.</p>
+  <div id="mapping"></div>
+
+  <div class="rules">
+    <h2>What the code does</h2>
+    <ul>
+      <li><b>PS1 (all four programs).</b> The game reads the controller as Sony's 16 button bits. With an analog pad in
+        analog mode (type 7), <code>GetControllers</code> turns the left stick into the d-pad directions. Each axis has
+        a dead zone, a half-push zone and a full-push zone, set by eight bytes in the settings: the start values are
+        19 / 77 / 178 / 236 sideways and 10 / 76 / 177 / 236 forward and back (centre 128), and the Controller
+        Calibration screen moves them to fit the player's stick. A half push adds the Block bit, which the hero
+        routine reads as "walk" (forward) or "turn at half speed" (sideways). <span class="tag">CONFIRMED in code</span></li>
+      <li><b>PS1 extras.</b> Europe, Germany and the USA also map the right stick (left or right = browse the
+        items), the left stick click (Block) and the right stick click (Use Item). Japan's rewritten controller code
+        has none of the three. The USA's hero routine reads the stick values without first checking for an analog
+        pad, so there Block + left or right turns at half speed even on a digital pad.
+        <span class="tag">CONFIRMED in code</span> <span class="tag">feel: HYPOTHESIS</span></li>
+      <li><b>N64.</b> A translator turns the N64 controller into a PS1 analog pad every frame: the stick is scaled so a
+        push of 80 reads as a full 127 and its round range is stretched to a square, the d-pad counts as a full push,
+        and each button gets a PS1 button (table 3). The game code then uses fixed limits (31 and 70 of 127) instead
+        of the calibration, and the speed follows the push: turning in proportion to the sideways push, the walk and
+        the run each faster as the push grows. <span class="tag">CONFIRMED in code</span>
+        <span class="tag">what the speed values scale: HYPOTHESIS</span></li>
+      <li><b>PC.</b> The PC copy keeps all of the PS1's stick code, but its controller emulation always reports a
+        digital pad, so none of it runs. A joystick axis counts as a direction once the square root of its push
+        reaches 0.75, that is from 56% (the code that would change this exponent is never called), so the hero always
+        runs or turns at full speed. The joypad's d-pad is never read (bug B27), and no joypad button pauses: only
+        Escape does. <span class="tag">CONFIRMED in code</span></li>
+      <li><b>The model.</b> The PS1 stick is taken as one byte per axis (0 to 255, centre 128), the N64 stick as
+        reading 80 at a full push (the code's own scale; real sticks vary) and the PC joystick as DirectInput's
+        −1000 to 1000, the range the game asks for. Real controllers differ, so the zones are where the code puts
+        them, not measurements. How it feels: Phase 3.</li>
+    </ul>
+  </div>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- the model (numbers from the code)
+const DIAG = Math.SQRT1_2;                 // share of a diagonal push seen on each axis of a round stick range
+
+// PS1: GetControllers compares one byte per axis (0..255, centre 128) with eight settings bytes. Start values
+// (init_pref, all four PS1 programs): X 19 / 77 / 178 / 236, Y 10 / 76 / 177 / 236.
+const ps1Up = a => 128 - Math.round(128 * a);          // pushing forward lowers the byte
+const ps1Right = a => 128 + Math.round(127 * a);       // pushing right raises it
+function ps1Forward(a) { const b = ps1Up(a); return b <= 10 ? "full" : b < 76 ? "half" : "none"; }
+function ps1Side(a) { const b = ps1Right(a); return b >= 236 ? "full" : b > 178 ? "half" : "none"; }
+
+// N64: the translator scales the stick by 127 / 80, stretches the round range to a square (diagonals), clamps to 127.
+function n64Axis(a, diag) {
+  const raw = Math.round(80 * (diag ? a * DIAG : a));
+  let s = Math.trunc(raw * 127 / 80);
+  if (diag && s !== 0) s = Math.trunc(Math.sqrt(2 * s * s));   // equal axes: each becomes the push's length
+  return Math.min(127, s);
+}
+function n64Forward(a, diag) { const s = n64Axis(a, diag); return s >= 70 ? "full" : s >= 31 ? "half" : "none"; }
+function n64Side(a, diag) { return n64Axis(a, diag) >= 31 ? "prop" : "none"; }
+const n64Walk = s => s >= 127 ? 48 : Math.trunc(Math.min(70, Math.max(30, s)) * 64 / 70) + 16;   // inline in 0x800052E8
+const n64Run = s => Math.trunc((58 - Math.min(58, 128 - s)) * 16 / 58) + 28;                     // inline in 0x8000542C
+const n64Turn = s => Math.trunc(s * 327 / 127);                                                    // 0x8000415C (moving)
+
+// PC: DirectInput axis -1000..1000, times 0.001, raised to the power 0.5, pressed from 0.75.
+const pcAxis = (a, diag) => Math.round(1000 * (diag ? a * DIAG : a));
+const pcOn = (a, diag) => Math.sqrt(pcAxis(a, diag) * 0.001) >= 0.75;
+
+const ROWS = [
+  { group: "forward", name: "PS1, analog pad", key: "ps1", f: (a, d) => ps1Forward(d ? a * DIAG : a) },
+  { group: "forward", name: "N64", key: "n64", f: (a, d) => n64Forward(a, d) },
+  { group: "forward", name: "PC, joystick", key: "pc", f: (a, d) => pcOn(a, d) ? "full" : "none" },
+  { group: "side", name: "PS1, analog pad", key: "ps1", f: (a, d) => ps1Side(d ? a * DIAG : a) },
+  { group: "side", name: "N64", key: "n64", f: (a, d) => n64Side(a, d) },
+  { group: "side", name: "PC, joystick", key: "pc", f: (a, d) => pcOn(a, d) ? "full" : "none" },
+];
+const GROUPS = { forward: "Pushing forward", side: "Pushing sideways" };
+// Outcome classes, in fixed colour order. "none" is the neutral dead zone.
+const CAT = {
+  none: { fill: "--none", forward: "nothing", side: "nothing" },
+  half: { fill: "--s1", forward: "walk", side: "half-speed turn" },
+  full: { fill: "--s2", forward: "run", side: "full-speed turn" },
+  prop: { fill: "--s3", forward: "", side: "turn, speed follows the push" },
+};
+const LEGEND = [
+  ["none", "nothing (dead zone)"],
+  ["half", "walk, or turn at half speed (the direction plus the Block bit)"],
+  ["full", "run, or turn at full speed"],
+  ["prop", "N64: turning speed follows the push"],
+];
+
+/** Split 0..100% into runs of the same outcome (sampled every 0.1%). */
+function segments(row, diag) {
+  const out = []; let cur = null;
+  for (let i = 0; i <= 1000; i++) {
+    const a = i / 1000, c = row.f(a, diag);
+    if (!cur || cur.cat !== c) { if (cur) cur.a1 = a; cur = { cat: c, a0: a, a1: 1 }; out.push(cur); }
+  }
+  return out;
+}
+const pct = a => (a * 100).toFixed(a * 100 % 1 ? 1 : 0) + "%";
+
+// ---------------------------------------------------------------- helpers
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function txt(parent, x, y, s, attrs) { const t = el("text", Object.assign({ x, y }, attrs || {}), parent); t.textContent = s; return t; }
+function block(cat) { const b = document.createElement("span"); b.className = "blk"; b.style.background = `var(${CAT[cat].fill})`; return b; }
+function placeTip(tip, box, x, y) {
+  tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight, W = box.clientWidth;
+  let left = x + 14; if (left + w > W) left = x - w - 14;
+  tip.style.left = Math.max(0, left) + "px";
+  tip.style.top = Math.max(0, y - h - 8) + "px";
+}
+const state = () => ({ a: Number(document.getElementById("push").value) / 100, diag: document.getElementById("diag").checked });
+
+function explain(row, cat) {               // tooltip text for one zone
+  const what = {
+    ps1: { forward: { none: "No direction.", half: "GetControllers sends Up plus the Block bit; the hero routine walks (move 1).", full: "GetControllers sends Up alone; the hero runs (move 6)." },
+           side: { none: "No direction.", half: "Right plus the Block bit; the hero turns at half the rotation speed.", full: "Right alone; the hero turns at the full rotation speed." } },
+    n64: { forward: { none: "Under 31 of 127: no direction.", half: "31 to 69 of 127: Up plus the Block bit, a walk whose speed value grows with the push (44 to 79; the d-pad gives 48).", full: "70 of 127 or more: Up alone, a run whose speed value grows with the push (28 to 43; the d-pad gives 44)." },
+           side: { none: "Under 31 of 127: no direction.", prop: "31 of 127 or more: Right, and the turning speed is the push times the full speed (up to 327 a clock count when moving)." } },
+    pc: { forward: { none: "The square root of the push is under 0.75: no direction.", full: "Up: the hero runs. A joystick has no half push on the PC." },
+          side: { none: "The square root of the push is under 0.75: no direction.", full: "Right: the hero turns at full speed." } },
+  };
+  return what[row.key][row.group][cat];
+}
+
+// ---------------------------------------------------------------- legend
+function drawLegend() {
+  const ul = document.getElementById("legend"); ul.textContent = "";
+  for (const [cat, s] of LEGEND) {
+    const li = document.createElement("li"); li.appendChild(block(cat));
+    const t = document.createElement("span"); t.textContent = s; li.appendChild(t); ul.appendChild(li);
+  }
+}
+
+// ---------------------------------------------------------------- chart: zones per version and direction
+function drawZones() {
+  const { a: push, diag } = state();
+  const box = document.getElementById("c1"); box.textContent = "";
+  const band = 44, bar = 18, head = 26, m = { l: 150, r: 18, t: 18, b: 40 };
+  const W = Math.max(360, box.clientWidth);
+  const H = m.t + 2 * head + ROWS.length * band + m.b;
+  const x = a => m.l + a * (W - m.l - m.r);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img",
+    "aria-label": "Segmented bar chart: for the PS1, the N64 and the PC, which share of a full stick push does nothing, walks or turns slowly, and runs or turns at full speed" }, box);
+
+  for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+    const g = el("line", { x1: x(p), x2: x(p), y1: m.t, y2: H - m.b }, svg); g.style.stroke = p ? "var(--grid)" : "var(--axis)";
+    txt(svg, x(p), H - m.b + 18, (p * 100) + "%", { "text-anchor": "middle" });
+  }
+  txt(svg, (m.l + W - m.r) / 2, H - 6, "how far the stick is pushed, from rest to a full push", { "text-anchor": "middle" });
+
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  const labels = [];                       // zone names, drawn last so the slider line passes behind them
+  let y = m.t, lastGroup = "";
+  ROWS.forEach(row => {
+    if (row.group !== lastGroup) { lastGroup = row.group; txt(svg, 0, y + 17, GROUPS[row.group], { class: "grp" }); y += head; }
+    const y0 = y + band - bar - 6;
+    txt(svg, m.l - 10, y0 + bar / 2 + 4, row.name, { "text-anchor": "end", class: "lab" });
+    const segs = segments(row, diag);
+    segs.forEach((s, i) => {
+      const last = i === segs.length - 1;
+      const x0 = x(s.a0) + (i ? 1 : 0), x1 = x(s.a1) - (last ? 0 : 1), r = last ? 4 : 0;   // 2px surface gap between zones
+      const d = `M${x0},${y0}H${x1 - r}` + (r ? `Q${x1},${y0} ${x1},${y0 + r}V${y0 + bar - r}Q${x1},${y0 + bar} ${x1 - r},${y0 + bar}` : `V${y0 + bar}`) + `H${x0}Z`;
+      const p = el("path", { d }, svg); p.style.fill = `var(${CAT[s.cat].fill})`;
+      const name = CAT[s.cat][row.group];
+      if (name && x1 - x0 > name.length * 6.4 + 8) labels.push([(x0 + x1) / 2, y0 - 5, name]);
+      const hit = el("rect", { x: x0, y: y0 - 18, width: Math.max(2, x1 - x0), height: bar + 22, fill: "transparent" }, svg);
+      hit.addEventListener("pointermove", ev => {
+        const rr = svg.getBoundingClientRect();
+        tip.textContent = "";
+        const h = document.createElement("div"); h.className = "head";
+        h.textContent = `${row.name}, ${GROUPS[row.group].toLowerCase()}${diag ? " (diagonal)" : ""}: ${pct(s.a0)} to ${pct(s.a1)} of a full push`;
+        tip.appendChild(h);
+        const r2 = document.createElement("div"); r2.className = "row"; r2.appendChild(block(s.cat));
+        const t2 = document.createElement("span"); t2.textContent = `${name}. ${explain(row, s.cat)}`; r2.appendChild(t2); tip.appendChild(r2);
+        placeTip(tip, box, ev.clientX - rr.left, ev.clientY - rr.top);
+      });
+      hit.addEventListener("pointerleave", () => { tip.style.display = "none"; });
+    });
+    y += band;
+  });
+  const mk = el("line", { x1: x(push), x2: x(push), y1: m.t, y2: H - m.b, "stroke-dasharray": "4 4", "stroke-width": 1.5 }, svg);
+  mk.style.stroke = "var(--ink)"; mk.style.pointerEvents = "none";
+  for (const [lx, ly, s] of labels) txt(svg, lx, ly, s, { "text-anchor": "middle", class: "seg" });
+  const lab = txt(svg, x(push), m.t - 6, `${Math.round(push * 100)}%`, { "text-anchor": "middle", class: "lab" });
+  lab.style.pointerEvents = "none";
+}
+
+// ---------------------------------------------------------------- table view of the zones
+function drawTable() {
+  const { diag } = state();
+  const t = document.createElement("table");
+  const hr = t.createTHead().insertRow();
+  for (const c of ["Version", "Direction", "Nothing", "Walk / half-speed turn", "Run / full-speed turn", "Turn, speed follows the push"]) {
+    const th = document.createElement("th"); th.textContent = c; hr.appendChild(th);
+  }
+  const tb = t.createTBody();
+  for (const row of ROWS) {
+    const segs = segments(row, diag), tr = tb.insertRow();
+    tr.insertCell().textContent = row.name;
+    tr.insertCell().textContent = GROUPS[row.group].replace("Pushing ", "") + (diag ? " (diagonal)" : "");
+    for (const cat of ["none", "half", "full", "prop"]) {
+      const td = tr.insertCell(); td.className = "num";
+      const s = segs.filter(z => z.cat === cat);
+      td.textContent = s.length ? s.map(z => `${pct(z.a0)}–${pct(z.a1)}`).join(", ") : "–";
+    }
+  }
+  const box = document.getElementById("table"); box.textContent = ""; box.appendChild(t);
+}
+
+// ---------------------------------------------------------------- live readout
+function drawReadout() {
+  const { a, diag } = state();
+  const ax = diag ? a * DIAG : a;
+  const ps1F = ps1Forward(ax), ps1S = ps1Side(ax), sN = n64Axis(a, diag), nF = n64Forward(a, diag), pc = pcAxis(a, diag);
+  const rows = [
+    ["PS1, analog pad (start values)",
+      `${CAT[ps1F].forward} (stick byte ${ps1Up(ax)}; Up from 75 down, run from 10 down)`,
+      `${CAT[ps1S].side} (stick byte ${ps1Right(ax)}; Right from 179, full from 236)`],
+    ["N64",
+      nF === "none" ? `nothing (${sN} of 127; Up from 31)` :
+        nF === "half" ? `walk, speed value ${n64Walk(sN)} (${sN} of 127)` : `run, speed value ${n64Run(sN)} (${sN} of 127)`,
+      sN >= 31 ? `turn at ${Math.round(sN / 127 * 100)}% of the full speed (${n64Turn(sN)} of 327 a clock count when moving)` : `nothing (${sN} of 127; Right from 31)`],
+    ["PC, joystick",
+      pcOn(a, diag) ? `run (axis ${pc}: √${(pc / 1000).toFixed(3)} = ${Math.sqrt(pc / 1000).toFixed(2)})` : `nothing (axis ${pc}: √${(pc / 1000).toFixed(3)} = ${Math.sqrt(pc / 1000).toFixed(2)}, under 0.75)`,
+      pcOn(a, diag) ? "full-speed turn" : "nothing"],
+  ];
+  const t = document.createElement("table"); t.className = "readout";
+  const hr = t.createTHead().insertRow();
+  for (const c of ["Version", `Pushing forward ${Math.round(a * 100)}%${diag ? " (diagonal)" : ""}`, `Pushing sideways ${Math.round(a * 100)}%${diag ? " (diagonal)" : ""}`]) {
+    const th = document.createElement("th"); th.textContent = c; hr.appendChild(th);
+  }
+  const tb = t.createTBody();
+  for (const r of rows) { const tr = tb.insertRow(); for (const c of r) tr.insertCell().textContent = c; }
+  const box = document.getElementById("readout"); box.textContent = ""; box.appendChild(t);
+}
+
+// ---------------------------------------------------------------- button table (static facts)
+const MAP_COLS = ["Action", "Internal button (PS1 pad)", "PS1 (all four)", "N64", "PC keyboard (default)", "PC joypad (default)"];
+const MAP = [
+  ["Move", "d-pad", "d-pad; left stick on an analog pad", "stick or d-pad", "arrow keys; the first joystick's stick too", "first joystick's stick; arrow keys too (the d-pad is never read)"],
+  ["Strike", "Square", "Square", "B", "Left Ctrl", "button 4"],
+  ["Kick", "Cross", "Cross", "A", "Space", "button 1"],
+  ["Block (with a direction: careful walk, side steps)", "Circle", "Circle", "C-down", "Left Shift", "button 2"],
+  ["Jump", "Triangle", "Triangle", "C-left", "Numpad 0", "button 5"],
+  ["Side jump left / right", "L1 / R1", "L1 / R1", "C-up / C-right", "Left Alt + Left / Right", "button 7 / button 8"],
+  ["Turn back (both side buttons together)", "L1 + R1", "L1 + R1", "C-up + C-right", "Left Alt + Down", "buttons 7 + 8"],
+  ["Use item", "R2", "R2", "L or Z", "Enter", "button 3"],
+  ["Browse items (hold, then left / right)", "L2", "L2", "R", "Numpad 1 / Numpad 2 (next / previous: each is L2 + a direction)", "button 6"],
+  ["Map", "Select", "Select", "pause menu (View Map); Z is Select but uses the item", "Tab", "button 10"],
+  ["Pause", "Start", "Start", "Start", "Escape (fixed)", "none: Escape on the keyboard"],
+  ["Analog extras", "", "Europe, Germany, USA: right stick left / right = browse; left stick click = Block; right stick click = Use Item. Japan: none", "none", "–", "–"],
+  ["In menus (PC)", "", "", "", "fixed keys: arrows; Enter or Space = accept (Cross); Escape = back (Triangle); Page Up / Down = L1 / R1; Numpad − / + = Square / Circle", "the mapped buttons"],
+];
+function drawMapping() {
+  const t = document.createElement("table"); t.className = "map";
+  const hr = t.createTHead().insertRow();
+  for (const c of MAP_COLS) { const th = document.createElement("th"); th.textContent = c; hr.appendChild(th); }
+  const tb = t.createTBody();
+  for (const r of MAP) { const tr = tb.insertRow(); for (const c of r) { const td = tr.insertCell(); td.textContent = c || "–"; if (!c || c === "–" || c === "none") td.className = "none"; } }
+  const box = document.getElementById("mapping"); box.textContent = ""; box.appendChild(t);
+  const p = document.createElement("p"); p.className = "sub";
+  p.textContent = "PC joypad buttons are counted from 1, as in the Windows game controller panel (the game subtracts 1 before asking " +
+    "DirectInput: CONFIRMED in code). On an Xbox 360 pad Windows usually numbers them 1 A, 2 B, 3 X, 4 Y, 5 LB, 6 RB, 7 Back, 8 Start, " +
+    "9 and 10 the stick clicks (HYPOTHESIS: driver-dependent), so the defaults would put Strike on Y, the side jumps on Back and Start, " +
+    "and Map on the right stick click.";
+  box.appendChild(p);
+}
+
+// ---------------------------------------------------------------- page wiring
+function drawAll() {
+  document.getElementById("pushv").textContent = document.getElementById("push").value + "%";
+  drawLegend(); drawZones(); drawTable(); drawReadout();
+}
+const root = document.documentElement, mq = window.matchMedia("(prefers-color-scheme: dark)");
+root.dataset.theme = mq.matches ? "dark" : "light";
+mq.addEventListener("change", ev => { root.dataset.theme = ev.matches ? "dark" : "light"; });
+document.getElementById("themeBtn").addEventListener("click", () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; });
+document.getElementById("tableBtn").addEventListener("click", ev => {
+  const on = ev.currentTarget.getAttribute("aria-pressed") !== "true";
+  ev.currentTarget.setAttribute("aria-pressed", String(on));
+  document.getElementById("tableView").hidden = !on;
+  document.getElementById("charts").hidden = on;
+});
+document.getElementById("push").addEventListener("input", drawAll);
+document.getElementById("diag").addEventListener("change", drawAll);
+let resizeTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawAll, 120); });
+drawMapping();
+drawAll();
+</script>
+</body>
+</html>

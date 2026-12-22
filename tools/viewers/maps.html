@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Map viewer - Nightmare Creatures level sectors</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:2; }
+  h1 { font-size:17px; margin:0 0 4px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1150px; } .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-top:8px; }
+  label { color:var(--dim); font-size:13px; }
+  select { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 6px; font:inherit; }
+  #readout { font:12px Consolas, monospace; color:var(--acc); }
+  main { padding:16px; } #box { position:relative; display:inline-block; }
+  #box img { display:block; image-rendering:pixelated; } #hl { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  #hlp { fill:none; stroke:#e8833a; stroke-width:2; }
+  #diff { position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
+  #diff .geo { fill:rgba(232,131,58,.35); stroke:#e8833a; stroke-width:1.5; }
+  #diff .prop { fill:rgba(90,200,250,.35); stroke:#5ac8fa; stroke-width:1.5; }
+  #diff .added { fill:rgba(230,80,230,.45); stroke:#e650e6; stroke-width:1.5; }
+  #diff .removed { fill:none; stroke:#e650e6; stroke-width:1.5; stroke-dasharray:4 3; }
+  #diffsum { font-size:13px; color:var(--acc); }
+  .key { display:inline-block; width:11px; height:11px; vertical-align:-1px; margin:0 3px 0 8px; border:1px solid; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Level maps from the sector records (<code>.004</code>)</h1>
+  <div class="note">Top-down view of every sector's outline at its own coordinates: brighter = higher first floor,
+    blue-grey = second floor only, <b>dark red = walls only</b> (no floor or ceiling), <b>light edges carry wall data</b>,
+    red dot = player start. Hover a sector for its record. <b>MAP20 is a hidden menu test room</b> (reached only
+    through the nameless cheat; its wall alcoves open menu screens); MAP21 is the main menu's backdrop
+    (docs/UNUSED_CONTENT.md, docs/engine/cheats.md). The same sectors in 3D: <a href="levels.html" style="color:var(--acc)">levels.html</a>.
+    <b>Compare with</b> another version to mark the sectors that differ (same sector number):
+    <span class="key" style="background:rgba(232,131,58,.5);border-color:#e8833a"></span>shape or height
+    <span class="key" style="background:rgba(90,200,250,.5);border-color:#5ac8fa"></span>properties only (flags;
+    flag 0x800 = blocked for the hero)
+    <span class="key" style="background:rgba(230,80,230,.6);border-color:#e650e6"></span>only in this version
+    <span class="key" style="border-color:#e650e6;border-style:dashed"></span>only in the other version.
+    N64 maps (from <code>n64_rom.py extract</code>) carry the PS1 sector numbers from the cartridge's own
+    table (MAP20 and MAP22 have none: there by identical outline, others 10000 + their N64 record). The N64
+    has an extra MAP22.</div>
+  <div class="controls">
+    <label>Version <select id="version"></select></label>
+    <label>Level <select id="level"></select></label>
+    <label>Compare with <select id="other"><option value="">nothing</option></select></label>
+    <label>Zoom <select id="zoom"><option value="fit" selected>fit</option><option>1</option><option>2</option><option>3</option></select></label>
+    <span id="diffsum"></span>
+  </div>
+  <div class="controls"><span id="readout">hover a sector</span></div>
+</header>
+<main><div id="box"><img id="img" alt=""><svg id="diff" xmlns="http://www.w3.org/2000/svg"></svg><svg id="hl" xmlns="http://www.w3.org/2000/svg"><polygon id="hlp"/></svg></div></main>
+<script>
+const $ = id => document.getElementById(id);
+const VERSIONS = { win_iso: "PC (Windows CD)", ps1_eur: "PS1 Europe", ps1_usa: "PS1 USA", ps1_jpn: "PS1 Japan", n64_usa: "N64 (USA)" };
+let m = null, other = null, otherBy = new Map();
+async function load() {
+  const v = $("version").value;
+  m = await (await fetch(`/data/maps/${v}/${$("level").value}`)).json();
+  other = null; otherBy = new Map();
+  if ($("other").value && $("other").value !== v) {
+    const r = await fetch(`/data/maps/${$("other").value}/${$("level").value}`);
+    if (r.ok) { other = await r.json(); other.sectors.forEach(s => otherBy.set(s.i, s)); }
+  }
+  $("img").src = `/data/maps/${v}/${m.image}`;
+  await $("img").decode(); zoom(); drawDiff();
+}
+const shapeOf = s => JSON.stringify([s.box, s.outline, s.floor, s.ceiling, s.floor2, s.edges]);
+const propsOf = s => JSON.stringify([s.flags, s.type1, s.type2]);
+function drawDiff() {
+  const svg = $("diff");
+  svg.innerHTML = ""; $("diffsum").textContent = "";
+  if (!m || !other) return;
+  const w = $("img").naturalWidth, h = $("img").naturalHeight;
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  const pts = s => s.outline.map(([px, pz]) => `${(px - m.extent[0]) / m.scale},${(pz - m.extent[2]) / m.scale}`).join(" ");
+  const mine = new Set(m.sectors.map(s => s.i));
+  const n = { geo: 0, prop: 0, added: 0, removed: 0 };
+  let html = "";
+  for (const s of m.sectors) {
+    const o = otherBy.get(s.i);
+    const cls = !o ? "added" : shapeOf(s) !== shapeOf(o) ? "geo" : propsOf(s) !== propsOf(o) ? "prop" : "";
+    if (cls) { n[cls]++; html += `<polygon class="${cls}" points="${pts(s)}"/>`; }
+  }
+  for (const o of other.sectors) if (!mine.has(o.i)) { n.removed++; html += `<polygon class="removed" points="${pts(o)}"/>`; }
+  svg.innerHTML = html;
+  $("diffsum").textContent = `against ${VERSIONS[$("other").value]}: ${n.geo} sectors with other shape or height, ` +
+    `${n.prop} with other properties only, ${n.added} only here, ${n.removed} only there`;
+}
+function zoom() {
+  const v = $("zoom").value, nw = $("img").naturalWidth;
+  $("img").style.width = (v === "fit" ? Math.min(nw * 3, document.querySelector("main").clientWidth - 32) : nw * +v) + "px";
+}
+addEventListener("resize", () => { if ($("zoom").value === "fit") zoom(); });
+function inside(pt, poly) {            // even-odd rule
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j];
+    if ((zi > pt[1]) !== (zj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - zi) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+$("img").addEventListener("mousemove", e => {
+  if (!m) return;
+  const r = $("img").getBoundingClientRect(), z = r.width / $("img").naturalWidth;
+  const x = m.extent[0] + (e.clientX - r.left) / z * m.scale, zz = m.extent[2] + (e.clientY - r.top) / z * m.scale;
+  const hits = m.sectors.filter(s => x >= s.box[0] && x <= s.box[1] && zz >= s.box[2] && zz <= s.box[3] && inside([x, zz], s.outline));
+  const s = hits.sort((a, b) => (b.floor ?? -1e9) - (a.floor ?? -1e9))[0];
+  if (!s) { $("readout").textContent = `x ${Math.round(x)}  z ${Math.round(zz)}: no sector`; $("hlp").setAttribute("points", ""); return; }
+  const walls = s.edge_info.filter(e => e.bits).length;
+  const o = other && otherBy.get(s.i);
+  $("readout").textContent = `sector ${s.i}  floor ${s.floor ?? "-"}` +
+    `${s.floor2 !== undefined ? "  2nd floor " + s.floor2 : ""}${s.ceiling !== undefined ? "  ceiling " + s.ceiling : ""}` +
+    `  ${s.edges} edges (${walls} with wall data)  type ${s.type1}  flags 0x${s.flags.toString(16)}` +
+    `  surfaces ${s.surfaces.map(f => f.kind + (f.sloped ? " (sloped)" : "")).join(", ") || "none"}` +
+    (other ? (o ? (o.flags !== s.flags ? `  | other version: flags 0x${o.flags.toString(16)}` : "") +
+                  (shapeOf(o) !== shapeOf(s) ? `  | other version: floor ${o.floor ?? "-"}, box ${o.box}` : "")
+              : "  | not in the other version") : "");
+  $("hlp").setAttribute("points", s.outline.map(([px, pz]) => `${(px - m.extent[0]) / m.scale * z},${(pz - m.extent[2]) / m.scale * z}`).join(" "));
+});
+async function levels() {
+  const keep = $("level").value;
+  const idx = await (await fetch(`/data/maps/${$("version").value}/index.json`)).json();
+  $("level").innerHTML = idx.map(x => `<option value="${x.file}">${x.file.replace(".json", "").replace("_", ".")} (${x.sectors} sectors)${/^MAP20/.test(x.file) ? " - hidden menu test room (nameless cheat)" : /^MAP21/.test(x.file) ? " - main-menu backdrop" : ""}</option>`).join("");
+  if (keep && idx.some(x => x.file === keep)) $("level").value = keep;
+  await load();
+}
+(async () => {
+  const have = [];
+  for (const v of Object.keys(VERSIONS)) if ((await fetch(`/data/maps/${v}/index.json`)).ok) have.push(v);
+  $("version").innerHTML = have.map(v => `<option value="${v}">${VERSIONS[v]}</option>`).join("");
+  $("other").innerHTML = `<option value="">nothing</option>` + have.map(v => `<option value="${v}">${VERSIONS[v]}</option>`).join("");
+  $("version").onchange = levels; $("level").onchange = load; $("other").onchange = load; $("zoom").onchange = zoom;
+  await levels();
+})();
+</script>
+</body>
+</html>

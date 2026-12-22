@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera timing - PS1, PC and N64</title>
+<!--
+  Camera timing viewer.
+  Pure calculation: it loads no game data. It draws what two rules of the camera code
+  (Seb_RunCam on the PC and its twins on the PS1 and N64) do at different frame rates:
+    1. the follow point closes 1/8 of its gap per easing step;
+    2. the camera may only move so far sideways per frame (the speed limit).
+  The rules and numbers are CONFIRMED in the code; the curves are a model of those two rules only.
+  Notes: docs/engine/camera.md. Open through tools/viewers/serve.py (http://127.0.0.1:8765/camera_timing.html).
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --surface:#ffffff; --panel:#f6f6f6; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --axis:#c2c2c2; --border:#dddddd;
+    --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface:#191919; --panel:#212121; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747; --border:#363636;
+    --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:16px 20px 40px; }
+  h1 { font-size:19px; margin:0 0 4px; font-weight:600; }
+  h2 { font-size:15px; margin:24px 0 0; font-weight:600; }
+  p { margin:6px 0; max-width:920px; }
+  .sub { color:var(--ink2); font-size:13px; margin:2px 0 8px; }
+  code { font:12px Consolas, monospace; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; margin:12px 0 4px; font-size:13px; }
+  .toolbar label { color:var(--ink2); }
+  .toolbar b { color:var(--ink); display:inline-block; min-width:2.2em; }
+  input[type=range] { vertical-align:middle; width:180px; }
+  button { font:inherit; font-size:13px; color:var(--ink); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:3px 10px; cursor:pointer; }
+  button[aria-pressed="true"] { border-color:var(--ink2); }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 20px; margin:10px 0 0; padding:0; list-style:none; font-size:13px; }
+  .legend li { display:flex; align-items:center; gap:7px; }
+  .key { width:20px; height:0; border-top:2px solid; display:inline-block; }
+  .key.dash { border-top-style:dashed; }
+  .chart { position:relative; }
+  svg { display:block; width:100%; overflow:visible; }
+  svg text { fill:var(--ink2); font-size:12px; font-family:system-ui, "Segoe UI", sans-serif; }
+  svg .val { fill:var(--ink); font-variant-numeric:tabular-nums; }
+  .tip { position:absolute; pointer-events:none; background:var(--surface); color:var(--ink); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px #0004; white-space:nowrap; display:none; z-index:2; }
+  .tip .head { color:var(--ink2); margin-bottom:3px; }
+  .tip .row { display:flex; align-items:center; gap:7px; }
+  .tip .v { margin-left:auto; padding-left:14px; font-variant-numeric:tabular-nums; }
+  table { border-collapse:collapse; font-size:13px; margin-top:10px; }
+  th, td { border-bottom:1px solid var(--grid); padding:5px 9px; text-align:right; font-variant-numeric:tabular-nums; vertical-align:bottom; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--ink2); font-weight:600; }
+  td { white-space:nowrap; }
+  .rules { border:1px solid var(--border); border-radius:8px; padding:2px 16px 10px; margin-top:26px; background:var(--panel); }
+  .rules ul { margin:6px 0; padding-left:20px; }
+  .rules li { margin:5px 0; max-width:900px; }
+  .tag { font-size:11px; font-weight:600; letter-spacing:.02em; border:1px solid var(--ink2); border-radius:4px; padding:0 4px; color:var(--ink2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Camera timing: PS1 against PC and N64</h1>
+  <p class="sub">What the frame rate does to the camera, worked out from the camera code
+    (<code>Seb_RunCam</code> on the PC and its twins on the PS1 and N64). No game data is loaded.
+    Notes: <code>docs/engine/camera.md</code>.</p>
+
+  <div class="toolbar">
+    <label for="fps">Last line: PC at</label>
+    <input id="fps" type="range" min="10" max="360" step="1" value="144" aria-describedby="fpsv">
+    <b id="fpsv">144</b><span style="color:var(--ink2);margin-left:-12px">fps (try your monitor's rate)</span>
+    <button id="tableBtn" aria-pressed="false">Table view</button>
+    <button id="themeBtn" title="Switch between light and dark">Light / dark</button>
+  </div>
+  <ul class="legend" id="legend"></ul>
+
+  <section id="charts">
+    <h2>1. How quickly the camera catches up</h2>
+    <p class="sub">The hero's position jumps at 0 s. The line shows the share of the gap the camera's follow
+      point still has to close, one step per drawn frame. The dashed grey line is 10% (90% closed).
+      At 30 fps the PS1 and the PC/N64 draw the same curve, so the PC/N64 line is dashed over it.</p>
+    <div class="chart" id="c1"></div>
+    <h2>2. The camera's speed limit</h2>
+    <p class="sub">The furthest the camera may move sideways in one second, in world units.</p>
+    <div class="chart" id="c2"></div>
+  </section>
+
+  <section id="tableView" hidden>
+    <h2>The numbers</h2>
+    <div id="table"></div>
+  </section>
+
+  <div class="rules">
+    <h2>What the code does</h2>
+    <ul>
+      <li><b>PS1 (all four programs).</b> In every drawn frame the follow point closes 1/8 of its gap, and the
+        camera may move at most <b>41 units</b> sideways. The program draws at most 30 frames a second in the USA
+        and Japan and 25 in Europe and Germany, so the European camera is about 17% slower in real time.</li>
+      <li><b>PC and N64 (same rules).</b> The camera reads a millisecond clock and turns the time since its last
+        update into 1/30-second ticks, rounded: <code>(ms × 30 + 500) / 1000</code>. One easing step always
+        happens. Extra steps happen only when a frame produced 2 ticks or more (50 ms or more, under 20 fps),
+        and each extra step is 1/8 of the one before (1/8 + 1/64 + …), so even a very slow frame closes at
+        most 1/7 of the gap instead of 1/8. In practice the camera eases once per drawn frame at any frame rate:
+        the faster the computer, the tighter the camera follows.</li>
+      <li><b>The speed limit</b> on the PC and N64 is <code>41 × (ms × 30 + 500) / 1000</code> units per frame
+        (the PC's compiler wrote it as <code>(ms × 1230 + 20500) / 1000</code>). That is 41 units per 1/30 s
+        plus 20.5 units every frame, so per second it is 1,230 + 20.5 × fps: 1,845 at 30 fps where the PS1
+        has 1,230, then 2,460 at 60 and 4,182 at 144. Whether the extra 20.5 was meant is not known
+        <span class="tag">HYPOTHESIS</span>: it looks like the rounding term multiplied in by accident.</li>
+      <li><b>Status.</b> The rules and numbers are <span class="tag">CONFIRMED</span> in the code of all six
+        programs (PC, four PS1, N64). The curves are a model of two rules only: the follow point's easing and
+        the speed limit. Walls, heights, fight framing and the smoothing of the camera's acceleration are left
+        out, and the game rounds down and reads a clock that ticks in steps of about 15.6 ms on Windows, so
+        single frames jitter while the averages hold. How it looks in the running game: not checked
+        (Phase 3).</li>
+    </ul>
+  </div>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- the model
+const EASE = 1 / 8;                        // the follow point closes 1/8 of its gap per easing step
+
+/** 1/30-second ticks the PC and N64 count for a frame of `ms` milliseconds (rounded down, as the game does). */
+function ticksFor(ms) { return Math.floor((ms * 30 + 500) / 1000); }
+
+/** Number of easing steps in one drawn frame: always 1 on the PS1; on the PC/N64 one per tick, at least 1. */
+function stepsPerFrame(e) { return e.kind === "ps1" ? 1 : Math.max(1, ticksFor(1000 / e.fps)); }
+
+/** Share of the gap closed in one drawn frame. Extra steps are 1/8 of the step before (geometric). */
+function closedPerFrame(e) {
+  let step = EASE, total = EASE;
+  for (let k = 1; k < stepsPerFrame(e); k++) { step *= EASE; total += step; }
+  return total;
+}
+
+/** Most the camera may move sideways in one frame (world units). */
+function capPerFrame(e) {
+  if (e.kind === "ps1") return 41;
+  const ms = 1000 / e.fps;
+  return (ms * 1230 + 20500) / 1000;      // = 41 per 1/30 s plus 20.5 per frame (the game rounds down)
+}
+const capPerSecond = e => capPerFrame(e) * e.fps;
+
+/** Share of the gap still open `t` seconds after a sudden jump (updates happen at 1/fps, 2/fps, ...). */
+function gapAt(e, t) { return Math.pow(1 - closedPerFrame(e), Math.floor(t * e.fps + 1e-9)); }
+
+/** Drawn frames until the gap is 10% or less. */
+function framesTo90(e) { const f = closedPerFrame(e); return Math.ceil(Math.log(0.1) / Math.log(1 - f) - 1e-9); }
+
+/** How far the follow point trails a hero moving at a steady speed, in seconds of movement.
+    A 1/8 step per frame settles (1 - f) / f frames behind: 7 frames for f = 1/8. */
+function trailSeconds(e) { const f = closedPerFrame(e); return (1 - f) / f / e.fps; }
+
+// Six entities, fixed colour order (colour follows the entity; the slider only changes the last one's rate).
+const ENTITIES = [
+  { color:"--s1", name:"PS1 Europe, Germany", kind:"ps1", fps:25 },
+  { color:"--s2", name:"PS1 USA, Japan",      kind:"ps1", fps:30 },
+  { color:"--s3", name:"PC or N64",           kind:"pc",  fps:20 },
+  { color:"--s4", name:"PC or N64",           kind:"pc",  fps:30, dash:true },
+  { color:"--s5", name:"PC",                  kind:"pc",  fps:60 },
+  { color:"--s6", name:"PC",                  kind:"pc",  fps:144 },
+];
+const label = e => `${e.name} at ${e.fps} fps`;
+
+// ---------------------------------------------------------------- helpers
+const NS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function txt(parent, x, y, s, attrs) { const t = el("text", Object.assign({ x, y }, attrs || {}), parent); t.textContent = s; return t; }
+const fmtInt = v => Math.round(v).toLocaleString("en-US");
+const fmtPct = p => p * 100 < 0.1 ? (p === 0 ? "0%" : "under 0.1%") : (p * 100).toFixed(1) + "%";
+const fmtSec = s => s.toFixed(s < 0.1 ? 3 : 2) + " s";
+
+function swatch(e) {                       // a short line in the series colour (dashed for the overlaid one)
+  const k = document.createElement("span");
+  k.className = "key" + (e.dash ? " dash" : "");
+  k.style.borderTopColor = `var(${e.color})`;
+  return k;
+}
+function placeTip(tip, box, x, y) {        // keep the tooltip inside the chart box
+  tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight, W = box.clientWidth;
+  let left = x + 14; if (left + w > W) left = x - w - 14;
+  tip.style.left = Math.max(0, left) + "px";
+  tip.style.top = Math.max(0, y - h / 2) + "px";
+}
+
+// ---------------------------------------------------------------- legend
+function drawLegend() {
+  const ul = document.getElementById("legend"); ul.textContent = "";
+  for (const e of ENTITIES) {
+    const li = document.createElement("li");
+    li.appendChild(swatch(e));
+    const s = document.createElement("span"); s.textContent = label(e) + (e.dash ? " (same curve as the PS1's)" : "");
+    li.appendChild(s); ul.appendChild(li);
+  }
+}
+
+// ---------------------------------------------------------------- chart 1: gap still open over time
+function drawCatchUp() {
+  const box = document.getElementById("c1"); box.textContent = "";
+  const W = Math.max(340, box.clientWidth), H = 300, m = { l: 46, r: 18, t: 10, b: 46 };
+  const T = 1.0;
+  const x = t => m.l + t / T * (W - m.l - m.r), y = p => m.t + (1 - p) * (H - m.t - m.b);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img",
+    "aria-label": "Line chart: share of the camera gap still open against time for each version and frame rate" }, box);
+
+  for (const p of [0, 0.25, 0.5, 0.75, 1]) {
+    el("line", { x1: m.l, x2: W - m.r, y1: y(p), y2: y(p), stroke: "var(--grid)" }, svg).style.stroke = p ? "var(--grid)" : "var(--axis)";
+    txt(svg, m.l - 8, y(p) + 4, (p * 100) + "%", { "text-anchor": "end" });
+  }
+  for (let i = 0; i <= 10; i += 2) txt(svg, x(i / 10), H - m.b + 18, (i / 10) + (i ? "" : " s"), { "text-anchor": "middle" });
+  txt(svg, (m.l + W - m.r) / 2, H - 8, "seconds after the hero's position jumps", { "text-anchor": "middle" });
+
+  const ref = el("line", { x1: m.l, x2: W - m.r, y1: y(0.1), y2: y(0.1), "stroke-dasharray": "4 4" }, svg);
+  ref.style.stroke = "var(--ink2)";
+  txt(svg, W - m.r, y(0.1) - 6, "90% closed", { "text-anchor": "end" });
+
+  for (const e of ENTITIES) {             // step lines: the value only changes when a frame is drawn
+    const keep = 1 - closedPerFrame(e);
+    let d = `M${x(0)},${y(1)}`, g = 1;
+    for (let n = 1; n / e.fps <= T + 1e-9; n++) { d += `H${x(n / e.fps)}`; g *= keep; d += `V${y(g)}`; }
+    d += `H${x(T)}`;
+    const p = el("path", { d, fill: "none", "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+    p.style.stroke = `var(${e.color})`;
+    if (e.dash) p.setAttribute("stroke-dasharray", "6 5");
+  }
+
+  // hover layer: crosshair, one marker per line, tooltip listing every line at that moment
+  const cross = el("line", { y1: m.t, y2: H - m.b, visibility: "hidden" }, svg); cross.style.stroke = "var(--axis)";
+  const dots = ENTITIES.map(e => { const c = el("circle", { r: 4, "stroke-width": 2, visibility: "hidden" }, svg);
+    c.style.fill = `var(${e.color})`; c.style.stroke = "var(--surface)"; return c; });
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  const hit = el("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, svg);
+  hit.addEventListener("pointermove", ev => {
+    const r = svg.getBoundingClientRect(), px = (ev.clientX - r.left) * W / r.width;
+    const t = Math.min(T, Math.max(0, (px - m.l) / (W - m.l - m.r) * T));
+    cross.setAttribute("x1", x(t)); cross.setAttribute("x2", x(t)); cross.setAttribute("visibility", "visible");
+    tip.textContent = "";
+    const head = document.createElement("div"); head.className = "head"; head.textContent = `${t.toFixed(2)} s after the jump: gap still open`; tip.appendChild(head);
+    ENTITIES.forEach((e, i) => {
+      const g = gapAt(e, t);
+      dots[i].setAttribute("cx", x(t)); dots[i].setAttribute("cy", y(g)); dots[i].setAttribute("visibility", "visible");
+      const row = document.createElement("div"); row.className = "row"; row.appendChild(swatch(e));
+      const n = document.createElement("span"); n.textContent = label(e); row.appendChild(n);
+      const v = document.createElement("span"); v.className = "v"; v.textContent = fmtPct(g); row.appendChild(v);
+      tip.appendChild(row);
+    });
+    placeTip(tip, box, x(t) * r.width / W, (ev.clientY - r.top));
+  });
+  hit.addEventListener("pointerleave", () => {
+    tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden"));
+  });
+}
+
+// ---------------------------------------------------------------- chart 2: speed limit per second
+function niceMax(v) { const step = v > 5000 ? 2000 : 1000; return Math.ceil(v * 1.08 / step) * step; }
+function drawSpeedLimit() {
+  const box = document.getElementById("c2"); box.textContent = "";
+  const band = 34, bar = 20, m = { l: 200, r: 64, t: 4, b: 44 };
+  const W = Math.max(340, box.clientWidth), H = m.t + band * ENTITIES.length + m.b;
+  const max = niceMax(Math.max(...ENTITIES.map(capPerSecond))), step = max > 6000 ? 2000 : 1000;
+  const x = v => m.l + v / max * (W - m.l - m.r);
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, height: H, role: "img",
+    "aria-label": "Bar chart: the camera's speed limit in units per second for each version and frame rate" }, box);
+
+  for (let v = 0; v <= max; v += step) {
+    const g = el("line", { x1: x(v), x2: x(v), y1: m.t, y2: H - m.b }, svg); g.style.stroke = v ? "var(--grid)" : "var(--axis)";
+    txt(svg, x(v), H - m.b + 18, fmtInt(v), { "text-anchor": "middle" });
+  }
+  txt(svg, (m.l + W - m.r) / 2, H - 8, "world units per second", { "text-anchor": "middle" });
+
+  const tip = document.createElement("div"); tip.className = "tip"; box.appendChild(tip);
+  ENTITIES.forEach((e, i) => {
+    const v = capPerSecond(e), y0 = m.t + i * band + (band - bar) / 2, x0 = x(0), x1 = Math.max(x0 + 4, x(v)), r = 4;
+    txt(svg, m.l - 10, y0 + bar / 2 + 4, label(e), { "text-anchor": "end" });
+    const p = el("path", { d: `M${x0},${y0}H${x1 - r}Q${x1},${y0} ${x1},${y0 + r}V${y0 + bar - r}Q${x1},${y0 + bar} ${x1 - r},${y0 + bar}H${x0}Z` }, svg);
+    p.style.fill = `var(${e.color})`;
+    txt(svg, x1 + 6, y0 + bar / 2 + 4, fmtInt(v), { class: "val" });
+    const hit = el("rect", { x: 0, y: m.t + i * band, width: W, height: band, fill: "transparent" }, svg);
+    hit.addEventListener("pointermove", ev => {
+      const rr = svg.getBoundingClientRect();
+      tip.textContent = "";
+      const head = document.createElement("div"); head.className = "head"; head.textContent = label(e); tip.appendChild(head);
+      const row = document.createElement("div"); row.className = "row"; row.appendChild(swatch(e));
+      const n = document.createElement("span");
+      n.textContent = `${capPerFrame(e).toFixed(e.kind === "ps1" ? 0 : 1)} units a frame × ${e.fps} frames = ${fmtInt(v)} units a second`;
+      row.appendChild(n); tip.appendChild(row);
+      placeTip(tip, box, ev.clientX - rr.left, ev.clientY - rr.top);
+    });
+    hit.addEventListener("pointerleave", () => { tip.style.display = "none"; });
+  });
+}
+
+// ---------------------------------------------------------------- table view
+function drawTable() {
+  const cols = ["Version and frame rate", "Easing steps per frame", "Gap closed per frame", "Gap left after 0.5 s",
+    "Time to close 90%", "Follow point trails a moving hero by", "Speed limit per frame", "Speed limit per second"];
+  const t = document.createElement("table");
+  const hr = t.createTHead().insertRow(); for (const c of cols) { const th = document.createElement("th"); th.textContent = c; hr.appendChild(th); }
+  const tb = t.createTBody();
+  for (const e of ENTITIES) {
+    const n90 = framesTo90(e);
+    const cells = [label(e), String(stepsPerFrame(e)), fmtPct(closedPerFrame(e)), fmtPct(gapAt(e, 0.5)),
+      `${fmtSec(n90 / e.fps)} (${n90} frames)`, fmtSec(trailSeconds(e)),
+      capPerFrame(e).toFixed(e.kind === "ps1" ? 0 : 1), fmtInt(capPerSecond(e))];
+    const tr = tb.insertRow();
+    cells.forEach((c, i) => { const td = tr.insertCell(); if (i === 0) td.appendChild(swatch(e)), td.append(" "); td.append(c); });
+  }
+  const box = document.getElementById("table"); box.textContent = ""; box.appendChild(t);
+}
+
+// ---------------------------------------------------------------- page wiring
+function drawAll() { drawLegend(); drawCatchUp(); drawSpeedLimit(); drawTable(); }
+
+const root = document.documentElement, mq = window.matchMedia("(prefers-color-scheme: dark)");
+root.dataset.theme = mq.matches ? "dark" : "light";
+mq.addEventListener("change", ev => { root.dataset.theme = ev.matches ? "dark" : "light"; });
+document.getElementById("themeBtn").addEventListener("click", () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; });
+
+document.getElementById("tableBtn").addEventListener("click", ev => {
+  const on = ev.currentTarget.getAttribute("aria-pressed") !== "true";
+  ev.currentTarget.setAttribute("aria-pressed", String(on));
+  document.getElementById("tableView").hidden = !on;
+  document.getElementById("charts").hidden = on;
+});
+document.getElementById("fps").addEventListener("input", ev => {
+  ENTITIES[5].fps = Number(ev.target.value);
+  document.getElementById("fpsv").textContent = ev.target.value;
+  drawAll();
+});
+let resizeTimer = 0;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawAll, 120); });
+drawAll();
+</script>
+</body>
+</html>

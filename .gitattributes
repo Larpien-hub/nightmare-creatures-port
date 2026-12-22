@@ -1,0 +1,8 @@
+# Everything text uses LF line endings, also on Windows (hash manifests
+# must stay byte-exact for tools such as `sha256sum -c`).
+* text=auto eol=lf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+*.png  binary
+*.jpg  binary

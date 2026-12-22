@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Video viewer - Nightmare Creatures PC and PS1 videos side by side</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; --diff:#e8833a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding:14px 18px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { font-size:17px; margin:0 0 6px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1150px; }
+  .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-top:10px; }
+  label { color:var(--dim); font-size:13px; }
+  select, button { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 8px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  #time { font-family:Consolas, monospace; color:var(--acc); min-width:220px; }
+  main { padding:16px 18px 40px; display:grid; gap:16px; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); }
+  figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px; }
+  figcaption { font-size:12px; color:var(--dim); margin-bottom:6px; display:flex; justify-content:space-between; gap:8px; }
+  figcaption b { color:var(--text); font-weight:600; }
+  video { display:block; width:100%; aspect-ratio:4 / 3; background:#000; image-rendering:pixelated; }
+  video.pcsat { filter:saturate(0.8); }
+  .err { color:#e07a6a; padding:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Videos: PC (<code>CRH/*.CRH</code>) and PS1 (<code>MOVY/*.STR</code>) side by side</h1>
+  <div class="note">
+    All versions of one video play together. The PC files use Kalisto's own codec, decoded by
+    <code>tools/formats/video.py</code> (stored colours, 22,050 Hz stereo sound); the PS1 files are Sony's MDEC video
+    with XA sound (18,900 Hz). All are 320&times;240 at 15 frames per second. <b>Step</b> moves every video one frame
+    (1/15 s); <b>sync</b> puts them all at the first video's time. <b>PC display colours</b> roughly imitates the PC game's
+    own correction (it lowers saturation to 0.8 while playing; here a CSS approximation). The previews are local
+    exports of your own game files: never published.
+  </div>
+  <div class="controls">
+    <label>Video <select id="key"></select></label>
+    <button id="play">Play / pause</button>
+    <button id="back">&#9664; step</button>
+    <button id="fwd">step &#9654;</button>
+    <button id="sync">sync</button>
+    <label><input type="checkbox" id="mute" checked> mute all but the first</label>
+    <label><input type="checkbox" id="pcsat"> PC display colours</label>
+    <span id="time"></span>
+  </div>
+</header>
+<main id="grid"></main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const LABEL = { win_iso: "PC", ps1_usa: "PS1 USA", ps1_eur: "PS1 Europe", ps1_ger: "PS1 Germany", ps1_jpn: "PS1 Japan" };
+const ORDER = ["win_iso", "ps1_usa", "ps1_eur", "ps1_ger", "ps1_jpn"];
+const KEYS = { logo: "Activision logo", intro: "intro", ending: "ending", gameover: "game over" };
+let DATA = null;
+const vids = () => [...document.querySelectorAll("video")];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function show() {
+  const key = $("key").value;
+  const list = DATA.videos.filter(v => v.key === key).sort((a, b) => ORDER.indexOf(a.version) - ORDER.indexOf(b.version));
+  $("grid").innerHTML = list.map(v =>
+    `<figure><figcaption><b>${LABEL[v.version] || v.version}</b><span>${esc(v.file)}, ${v.frames} frames, ` +
+    `${(v.frames / v.fps).toFixed(1)} s, ${(v.bytes / 1048576).toFixed(1)} MB</span></figcaption>` +
+    `<video src="/data/videos/${esc(v.mp4)}" preload="auto" data-v="${v.version}" class="${v.version === "win_iso" && $("pcsat").checked ? "pcsat" : ""}"></video></figure>`).join("");
+  mute();
+}
+function mute() { vids().forEach((v, i) => v.muted = $("mute").checked && i > 0); }
+function tick() {
+  const v = vids()[0];
+  if (v) $("time").textContent = `${v.currentTime.toFixed(2)} s = frame ${Math.round(v.currentTime * 15)}`;
+  requestAnimationFrame(tick);
+}
+$("play").onclick = () => { const vs = vids(); const paused = vs.length && vs[0].paused; vs.forEach(v => paused ? v.play() : v.pause()); };
+$("back").onclick = () => vids().forEach(v => { v.pause(); v.currentTime = Math.max(0, v.currentTime - 1 / 15); });
+$("fwd").onclick = () => vids().forEach(v => { v.pause(); v.currentTime = v.currentTime + 1 / 15; });
+$("sync").onclick = () => { const vs = vids(); if (vs.length) vs.forEach(v => v.currentTime = vs[0].currentTime); };
+$("mute").oninput = mute;
+$("pcsat").oninput = () => vids().forEach(v => v.classList.toggle("pcsat", v.dataset.v === "win_iso" && $("pcsat").checked));
+$("key").oninput = show;
+fetch("/data/videos/index.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+  DATA = d;
+  const keys = [...new Set(d.videos.map(v => v.key))].sort((a, b) => Object.keys(KEYS).indexOf(a) - Object.keys(KEYS).indexOf(b));
+  $("key").innerHTML = keys.map(k => `<option value="${k}">${KEYS[k] || k}</option>`).join("");
+  show(); tick();
+}).catch(e => {
+  $("grid").innerHTML = `<div class="err">Could not load /data/videos/index.json (${esc(e.message)}). Run
+    <code>.venv\\Scripts\\python.exe -I tools\\formats\\video.py export</code> first, and open this page through
+    <code>tools/viewers/serve.py</code>.</div>`;
+});
+</script>
+</body>
+</html>

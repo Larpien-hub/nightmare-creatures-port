@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Texture viewer - Nightmare Creatures level textures</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; --diff:#e8833a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding:14px 18px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:2; }
+  h1 { font-size:17px; margin:0 0 6px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1150px; }
+  .note b { color:var(--acc); font-weight:600; }
+  .note summary { cursor:pointer; color:var(--acc); }
+  .controls { display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; margin-top:10px; }
+  label { color:var(--dim); font-size:13px; }
+  select, input[type=number] { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 6px; font:inherit; }
+  input[type=range] { width:200px; vertical-align:middle; }
+  #swatch { display:inline-flex; vertical-align:middle; border:1px solid var(--line); }
+  #swatch span { width:14px; height:14px; display:inline-block; }
+  #readout { font-family:Consolas, monospace; font-size:12px; color:var(--acc); min-width:300px; }
+  #summary { font-size:13px; color:var(--diff); }
+  main { padding:16px 18px 40px; display:grid; gap:18px; grid-template-columns:repeat(auto-fill, minmax(calc(256px * var(--zoom)), 1fr)); --zoom:2; }
+  figure { margin:0; background:var(--panel); border:2px solid var(--line); border-radius:6px; padding:8px; }
+  figure.differs { border-color:var(--diff); }
+  figcaption { font-size:12px; color:var(--dim); margin-bottom:6px; display:flex; justify-content:space-between; gap:8px; }
+  figcaption b { color:var(--text); font-weight:600; }
+  .tag { color:var(--diff); font-weight:600; }
+  canvas { display:block; width:calc(256px * var(--zoom)); height:calc(256px * var(--zoom)); image-rendering:pixelated;
+           background:repeating-conic-gradient(#2a2c33 0 25%, #222429 0 50%) 0 0 / 16px 16px; cursor:crosshair; }
+  .err { color:#e07a6a; padding:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Level texture pages (<code>MAPn.001 / .005 / .009</code>)</h1>
+  <details class="note"><summary>How to read this page (colours, outlines, review marks, N64)</summary>
+    Each square is one 256&times;256 texture page, 4 bits per pixel (16 colours), with its name and
+    video-memory slot from the file header. <b>As in game</b>: every textured polygon of the level names its
+    own palette, so each area is coloured by the polygons that use it (meshes and the map sectors' floors, ceilings
+    and walls); <b>dim grey areas are not used by any decoded polygon</b>. The percentage is how much of the page is
+    coloured (in brackets: by the meshes alone). Every frame of the game's texture animations (explosion, flames,
+    smoke, splashes, animated item pictures) is coloured too; <b>effect frames</b> outlines them in cyan.
+    <b>Unused art</b> outlines grey areas that hold art (not blank space): candidates for unused content
+    (<code>unused_candidates.tsv</code> also says whether the same pixels are used in another level).
+    <b>Review</b> (PC, after <code>unused_review.py</code>): each candidate square checked against every version;
+    <b style="color:#ff5050">red</b> = art unused in every version (PC, PS1 USA/Japan, N64),
+    <b style="color:#5aa0ff">blue</b> = shown only on the N64, <b style="color:#e060e0">magenta</b> = used only by PS1
+    USA/Japan; the list jumps to each page, largest first.
+    <b>Compare with</b> another version: pages whose pixels differ get an orange frame;
+    <b>click a page</b> to flip between the two versions (pages are paired by name).
+    <b>N64</b>: the PC/PS1 pages cut into 64&times;64 tiles (shown 4 per row, where they sit on the PC/PS1 page;
+    character pages have only 4 tiles, the page at half size), stored once and shared by the levels; the colours are
+    the PC's palettes (<code>n64_tex.py</code>). The palette slider offers the level's own palette list. N64 pages are
+    not coloured "as in game" yet: use <b>grey</b> or <b>one palette by hand</b> (the level viewer shows the floors in
+    their real colours).
+  </details>
+  <div class="controls">
+    <label>Version <select id="version"></select></label>
+    <label>Level <select id="level"></select></label>
+    <label>Compare with <select id="other"></select></label>
+    <span id="summary"></span>
+  </div>
+  <div class="controls">
+    <label>Colours <select id="mode"><option value="game">as in game (palettes chosen by the level's polygons)</option><option value="grey">grey (colour number)</option><option value="pal">one palette by hand</option></select></label>
+    <label>Palette <input id="pal" type="range" min="0" max="0" value="0"> <input id="paln" type="number" min="0" value="0" style="width:70px"></label>
+    <span id="swatch"></span>
+    <label><input type="checkbox" id="unused" checked> outline unused art</label>
+    <label><input type="checkbox" id="efx"> outline effect frames</label>
+    <label><input type="checkbox" id="review" checked> review marks</label>
+    <label>Zoom <select id="zoom"><option>1</option><option selected>2</option><option>3</option></select></label>
+    <span id="readout">hover a page</span>
+  </div>
+  <div class="controls">
+    <label>Unused-art review <select id="reviewlist"><option value="">(no review yet: run tools/formats/unused_review.py)</option></select></label>
+    <span id="reviewinfo"></span>
+  </div>
+</header>
+<main id="pages"></main>
+<script>
+const VERSIONS = { win_iso: "PC (Windows CD)", ps1_usa: "PS1 USA", ps1_eur: "PS1 Europe", ps1_ger: "PS1 Germany", ps1_jpn: "PS1 Japan", n64_usa: "N64 (USA)" };
+// the other version's page with the same name (the N64 lists its pages in another order), else the same position
+function otherIndex(k) {
+  if (!other) return -1;
+  const nm = meta.names[k] && meta.names[k].name;
+  if (nm && other.names) { const j = other.names.findIndex(n => n.name === nm); if (j >= 0 || version === "n64_usa" || $("other").value === "n64_usa") return j; }
+  return k < other.page_files.length ? k : -1;
+}
+const $ = id => document.getElementById(id);
+let meta = null, other = null, sources = [], otherSources = {}, flipped = {}, version = "win_iso";
+let review = null, reviewByPage = new Map();          // unused_review.json (PC): per distinct page, squares by class
+
+// the review's marks on one PC page: 16 x 16 squares by class (leftovers are not marked)
+function drawReview(ctx, m, i) {
+  if (!$("review").checked || !review || version !== "win_iso" || m !== meta || !m.names[i]) return;
+  const e = reviewByPage.get(m.names[i].name + "|" + m.page_sha1[i]);
+  if (!e) return;
+  const cell = review.cell, style = { unused: "#ff5050", n64: "#5aa0ff", regional: "#e060e0" };
+  // art that no polygon colours is grey in the game view: show it in the page's main palette
+  const mp = m.main_palette ? m.main_palette[i] : -1, src = sources[i];
+  const pal = mp >= 0 && m.palettes[mp] ? m.palettes[mp].map(hexToRgba) : null;
+  for (const [cls, stroke] of Object.entries(style)) {
+    for (const [r, c] of e.squares[cls] || []) {
+      if (pal && src && $("mode").value === "game") {
+        const img = ctx.createImageData(cell, cell);
+        for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++)
+          img.data.set(pal[src[(r * cell + y) * 256 + c * cell + x] & 15], (y * cell + x) * 4);
+        ctx.putImageData(img, c * cell, r * cell);
+      } else if (cls === "unused" && !pal) { ctx.fillStyle = "rgba(255,60,60,0.35)"; ctx.fillRect(c * cell, r * cell, cell, cell); }
+      ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.strokeRect(c * cell + 0.5, r * cell + 0.5, cell - 1, cell - 1);
+    }
+  }
+}
+
+const base = v => `/data/textures/${v}/`;
+const hexToRgba = h => [1, 3, 5, 7].map(i => parseInt(h.substr(i, 2), 16));
+
+function palette() {
+  if ($("mode").value === "grey" || !meta.palettes.length) return Array.from({length: 16}, (_, i) => [i * 17, i * 17, i * 17, 255]);
+  return meta.palettes[Math.min(+$("paln").value, meta.palettes.length - 1)].map(hexToRgba);
+}
+
+async function loadPage(url) {
+  const im = new Image();
+  im.src = url;
+  await im.decode();
+  const cv = document.createElement("canvas");
+  cv.width = 256; cv.height = 256;
+  const ctx = cv.getContext("2d");
+  ctx.drawImage(im, 0, 0);
+  const rgba = ctx.getImageData(0, 0, 256, 256).data, out = new Uint8Array(256 * 256);
+  for (let i = 0; i < out.length; i++) out[i] = rgba[i * 4];            // grey PNG: value = colour number
+  return out;
+}
+
+const colourCache = {};
+async function colourImage(v, level, file) {
+  const key = v + "/" + level + "/" + file;
+  if (!colourCache[key]) {
+    const im = new Image();
+    im.src = base(v) + level + "/" + file;
+    colourCache[key] = im.decode().then(() => im);
+  }
+  return colourCache[key];
+}
+
+function paintOne(k) {
+  const cv = document.querySelectorAll("main canvas")[k];
+  if (!cv) return;
+  if ($("mode").value === "game") {
+    const useOther = flipped[k] && other;
+    const m = useOther ? other : meta, v = useOther ? $("other").value : version, i = useOther ? otherIndex(k) : k;
+    const ctx = cv.getContext("2d");
+    if (m.color_files && m.color_files[i]) {
+      colourImage(v, $("level").value, m.color_files[i]).then(im => {
+        ctx.clearRect(0, 0, 256, 256); ctx.drawImage(im, 0, 0);
+        if ($("unused").checked && m.unused_art_regions && m.unused_art_regions[i]) {
+          ctx.strokeStyle = "#ff8a2a"; ctx.lineWidth = 2;
+          for (const [x0, y0, x1, y1] of m.unused_art_regions[i]) ctx.strokeRect(x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2);
+        }
+        if ($("efx").checked && m.effect_frames && m.effect_frames[i]) {      // [u0, v0, u1, v1 (inclusive), object]
+          ctx.strokeStyle = "#3fd0e0"; ctx.lineWidth = 1;
+          for (const [x0, y0, x1, y1] of m.effect_frames[i]) ctx.strokeRect(x0 + 0.5, y0 + 0.5, x1 - x0, y1 - y0);
+        }
+        drawReview(ctx, m, i);
+      });
+    } else {
+      ctx.fillStyle = "#333"; ctx.fillRect(0, 0, 256, 256);
+      ctx.fillStyle = "#bbb"; ctx.font = "14px sans-serif"; ctx.fillText("not coloured for this version yet", 20, 128);
+    }
+    const cap = cv.parentElement.querySelector(".showing");
+    if (cap) cap.textContent = flipped[k] ? `showing ${VERSIONS[$("other").value]}` : "";
+    return;
+  }
+  const pal = palette(), src = flipped[k] && otherSources[k] ? otherSources[k] : sources[k];
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(256, 256);
+  for (let i = 0; i < src.length; i++) img.data.set(pal[src[i] & 15], i * 4);
+  ctx.putImageData(img, 0, 0);
+  if (!flipped[k]) drawReview(ctx, meta, k);
+  const cap = cv.parentElement.querySelector(".showing");
+  if (cap) cap.textContent = flipped[k] ? `showing ${VERSIONS[$("other").value]}` : "";
+}
+
+function paintAll() {
+  const pal = palette();
+  $("swatch").innerHTML = pal.map(c => `<span style="background:rgba(${c[0]},${c[1]},${c[2]},${c[3] / 255})"></span>`).join("");
+  sources.forEach((_, k) => paintOne(k));
+}
+
+async function loadLevel() {
+  const level = $("level").value, ov = $("other").value;
+  const box = $("pages");
+  box.innerHTML = "";
+  flipped = {}; otherSources = {};
+  meta = await (await fetch(base(version) + level + "/meta.json")).json();
+  other = null;
+  if (ov) {
+    try { other = await (await fetch(base(ov) + level + "/meta.json")).json(); } catch (e) { other = null; }
+  }
+  const n = Math.max(meta.palettes.length - 1, 0);
+  $("pal").max = n; $("paln").max = n;
+  sources = await Promise.all(meta.page_files.map(f => loadPage(base(version) + level + "/" + f)));
+  let differing = 0;
+  if (meta.screen_file) {                       // PS1 only: the 320x512 16-bit story picture
+    const sdiff = other && other.screen_file ? other.screen_sha1 !== meta.screen_sha1 : false;
+    if (sdiff) differing++;
+    const fig = document.createElement("figure");
+    if (sdiff) fig.classList.add("differs");
+    fig.innerHTML = `<figcaption><span><b>story picture</b> (PS1 screen area, 16-bit) ${sdiff ? '<span class="tag">differs</span>' : ""}`
+                  + ` <span class="showing tag"></span></span><span>320&times;512</span></figcaption>`;
+    const img = document.createElement("img");
+    img.src = base(version) + level + "/" + meta.screen_file;
+    img.style.cssText = "display:block;width:calc(160px * var(--zoom));image-rendering:pixelated;cursor:pointer";
+    let showingOther = false;
+    img.addEventListener("click", () => {
+      if (!other || !other.screen_file) return;
+      showingOther = !showingOther;
+      img.src = base(showingOther ? $("other").value : version) + level + "/" + (showingOther ? other : meta).screen_file;
+      fig.querySelector(".showing").textContent = showingOther ? `showing ${VERSIONS[$("other").value]}` : "";
+    });
+    fig.appendChild(img);
+    box.appendChild(fig);
+  }
+  meta.page_files.forEach((f, k) => {
+    const nm = meta.names[k] || {};
+    const ok = otherIndex(k);
+    const diff = other ? (ok < 0 || other.page_sha1[ok] !== meta.page_sha1[k]) : false;
+    if (diff) differing++;
+    const fig = document.createElement("figure");
+    if (diff) fig.classList.add("differs");
+    const cov = meta.coverage_percent ? ` &middot; ${meta.coverage_percent[k]}% coloured` +
+      (meta.coverage_percent_meshes_only ? ` (${meta.coverage_percent_meshes_only[k]}%)` : "") +
+      (meta.polygons_per_page ? ` &middot; ${meta.polygons_per_page[k][0]} mesh / ${meta.polygons_per_page[k][1]} sector polygons` +
+        (meta.polygons_per_page[k][2] ? ` / ${meta.polygons_per_page[k][2]} effect frames` : "") : "") : "";
+    fig.innerHTML = `<figcaption><span><b>${nm.name || "(no name)"}</b> ${diff ? '<span class="tag">differs</span>' : ""} <span class="showing tag"></span></span>`
+                  + `<span>page ${k} &middot; slot ${nm.b ? (nm.b & 255) - 1 : "?"}${cov}</span></figcaption>`;
+    const cv = document.createElement("canvas");
+    cv.width = 256; cv.height = 256;
+    cv.addEventListener("mousemove", e => {
+      const r = cv.getBoundingClientRect(), x = Math.floor((e.clientX - r.left) / r.width * 256), y = Math.floor((e.clientY - r.top) / r.height * 256);
+      const src = flipped[k] && otherSources[k] ? otherSources[k] : sources[k];
+      $("readout").textContent = `page ${k} (${nm.name || "?"})  x ${x}  y ${y}  colour #${src[y * 256 + x]}`;
+    });
+    cv.addEventListener("click", async () => {
+      const ok = otherIndex(k);
+      if (!other || ok < 0) return;
+      if (!otherSources[k]) otherSources[k] = await loadPage(base($("other").value) + level + "/" + other.page_files[ok]);
+      flipped[k] = !flipped[k];
+      paintOne(k);
+    });
+    fig.appendChild(cv);
+    box.appendChild(fig);
+  });
+  const n64note = other && (version === "n64_usa" || ov === "n64_usa") ? " (the N64 cuts the pages into 64x64 tiles: most tiles are identical, character pages are halved; a page with no partner of the same name counts too)" : "";
+  $("summary").textContent = other ? `${differing} of ${meta.page_files.length} pages differ from ${VERSIONS[ov]}${n64note}` +
+      (other.page_files.length !== meta.page_files.length ? ` (page counts ${meta.page_files.length} / ${other.page_files.length})` : "") : "";
+  paintAll();
+}
+
+async function loadVersion() {
+  version = $("version").value;
+  const index = await (await fetch(base(version) + "index.json")).json();
+  const keep = $("level").value;
+  $("level").innerHTML = index.map(l => `<option value="${l.level}">${l.level.replace("_", ".")} (${l.pages} pages)</option>`).join("");
+  if (index.some(l => l.level === keep)) $("level").value = keep;
+  $("other").innerHTML = '<option value="">(none)</option>' +
+      Object.entries(VERSIONS).filter(([v]) => v !== version).map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+  await loadLevel();
+}
+
+async function init() {
+  try {
+    $("version").innerHTML = Object.entries(VERSIONS).map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+    $("version").onchange = loadVersion;
+    $("level").onchange = loadLevel;
+    $("other").onchange = loadLevel;
+    $("mode").onchange = paintAll;
+    $("unused").onchange = paintAll;
+    $("efx").onchange = paintAll;
+    $("pal").oninput = () => { $("paln").value = $("pal").value; $("mode").value = "pal"; paintAll(); };
+    $("paln").oninput = () => { $("pal").value = $("paln").value; $("mode").value = "pal"; paintAll(); };
+    $("zoom").onchange = () => $("pages").style.setProperty("--zoom", $("zoom").value);
+    $("review").onchange = paintAll;
+    try {
+      review = await (await fetch(base("win_iso") + "unused_review.json")).json();
+      review.pages.forEach(e => reviewByPage.set(e.name + "|" + e.sha1, e));
+      const t = review.totals, list = review.pages.filter(e => e.squares.unused.length);
+      $("reviewlist").innerHTML = `<option value="">${list.length} pages with art unused in every version (choose one)</option>` +
+        list.map((e, j) => `<option value="${review.pages.indexOf(e)}">${e.name} - ${e.squares.unused.length} squares unused everywhere` +
+          ` (${e.levels.length} level set${e.levels.length > 1 ? "s" : ""}, first ${e.level.replace("_", ".")})</option>`).join("");
+      $("reviewinfo").textContent = `squares: ${t.unused} unused in every version, ${t.n64} shown only on the N64, ` +
+        `${t.regional} used only by PS1 USA/Japan, ${t.leftover} leftovers (used elsewhere on the PC)`;
+    } catch (e) { review = null; }
+    $("reviewlist").onchange = async () => {
+      const e = review && review.pages[+$("reviewlist").value];
+      if (!e) return;
+      if (version !== "win_iso") { $("version").value = "win_iso"; await loadVersion(); }
+      if ($("level").value !== e.level) { $("level").value = e.level; await loadLevel(); }
+      const cv = document.querySelectorAll("main canvas")[e.page];
+      if (cv) window.scrollTo(0, cv.parentElement.getBoundingClientRect().top + scrollY - document.querySelector("header").offsetHeight - 8);
+      $("reviewinfo").textContent = `${e.name}: ${e.squares.unused.length} squares unused in every version, ${e.squares.n64.length} shown only on the N64, ` +
+        `${e.squares.regional.length} used only by PS1 USA/Japan, ${e.squares.leftover.length} leftovers; carried by ${e.levels.join(", ")}`;
+    };
+    await loadVersion();
+  } catch (e) {
+    $("pages").innerHTML = `<div class="err">Could not load the exported textures (${e}). Run tools/formats/lev_tex.py --all VERSION first.</div>`;
+  }
+}
+init();
+</script>
+</body>
+</html>

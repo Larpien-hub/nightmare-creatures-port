@@ -1,0 +1,44 @@
+# Scenes of ps1_ger_handsoff_01 between black gaps (tools/capture/timeline.py),
+# in seconds of capture time. loop = which pass of the attract loop; label = the
+# same name for the same scene in every version (see tools/viewers/captures.html).
+# Named by eye from the scene picture (timeline.py --sheet). The last scene is cut off by the end
+# of the recording, so it is left unnamed.
+scene	start	end	loop	label
+2	10.92	16.10	1	notice
+4	17.23	22.33	1	publisher
+6	22.57	30.25	1	kalisto
+8	31.45	102.51	1	intro
+10	102.99	114.59	1	intro title
+12	119.57	125.94	1	title
+14	133.24	163.54	1	menu 1
+16	168.35	174.96	1	briefing 1
+18	176.16	263.52	1	demo 1
+20	269.97	300.28	1	menu 2
+22	305.10	312.11	1	briefing 2
+24	313.30	387.27	1	demo 2
+26	393.82	424.13	1	menu 3
+28	428.99	436.02	1	briefing 3
+30	436.87	497.68	1	demo 3
+32	504.09	534.39	1	menu 4
+34	539.02	546.03	1	briefing 4
+36	547.23	592.95	1	demo 4
+38	599.66	629.97	1	menu 5
+40	634.75	641.64	1	briefing 5
+42	642.81	704.38	1	demo 5
+44	710.86	741.16	1	menu 6
+46	745.84	752.37	1	briefing 6
+48	753.22	851.00	1	demo 6
+50	857.92	888.22	1	menu 7
+52	893.87	901.52	2	kalisto
+54	902.73	973.81	2	intro
+56	974.27	985.89	2	intro title
+58	990.85	997.24	2	title
+60	1004.54	1034.84	2	menu 1
+62	1039.66	1046.26	2	briefing 1
+64	1047.46	1134.84	2	demo 1
+66	1141.27	1171.57	2	menu 2
+68	1176.40	1183.43	2	briefing 2
+70	1184.60	1258.57	2	demo 2
+72	1265.12	1295.42	2	menu 3
+74	1300.29	1307.32	2	briefing 3
+76	1308.17	1320.08		

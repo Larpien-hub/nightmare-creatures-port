@@ -1,0 +1,16 @@
+# Scenes of win_iso_handsoff_03 between black gaps (tools/capture/timeline.py),
+# in seconds of capture time. loop = which pass of the attract loop; label = the
+# same name for the same scene in every version (see tools/viewers/captures.html).
+# PC run 2 (docs/PC_RUNS.md): NC.EXE 1.0, dgVoodoo2 in a window, Direct3D, no sound.
+# Named by eye from the contact sheet. The PC's intro has no black gap before its title part,
+# so "intro" here also holds what the PS1 files call "intro title". The PC has no demos: after
+# its 1.7 s title menu the intro film starts again, from the Kalisto logo (loop 2, no
+# publisher film). The last scene is cut off by the end of the recording, so it is left unnamed.
+scene	start	end	loop	label
+2	0.93	15.53	1	publisher
+4	18.55	26.22	1	kalisto
+6	27.42	110.65	1	intro
+8	116.57	121.60	1	title
+10	121.67	123.38	1	menu 1
+12	124.62	132.30	2	kalisto
+14	133.48	214.13

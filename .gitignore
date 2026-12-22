@@ -1,0 +1,41 @@
+# ---------------------------------------------------------------------------
+# Legal rule: this repository must NEVER contain copyrighted game data.
+# Git tracks only our own tools, documentation, patches and build scripts.
+# Everything derived from the user's own copy of the game stays local.
+# ---------------------------------------------------------------------------
+
+# The four source archives the user dropped in the project root
+/*.7z
+/*.zip
+/*.rar
+
+# Untouched originals (archives + unpacked disc images / ROM): local only
+/originals/*
+
+# Extracted / converted game data and scratch space
+/work/
+
+# Captured footage and screenshots of the game, NC2 reference material
+/reference/captures/*
+!/reference/captures/README.md
+/reference/nc2/
+
+# Patched game files produced by the build scripts (contain game data)
+/port/game/
+/port/build/
+/port/dist/
+
+# Previews rendered from game assets (regenerate with tools/)
+/docs/previews/
+
+# Python / editor noise
+__pycache__/
+*.pyc
+.venv/
+.vscode/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Third-party programs downloaded by tools/setup/get_third_party.sh (not ours)
+/tools/third_party/

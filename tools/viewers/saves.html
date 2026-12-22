@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saves and passwords - PS1, N64 and PC</title>
+<!--
+  Saves and passwords viewer.
+  It loads no game data. Sections 1 and 2 compute passwords with the format of the PS1 (Europe, Germany,
+  USA) and N64 programs; tools/engine/passwords.py checked that format against the programs' own encoder
+  and checker on every game state (CONFIRMED by running). Section 3 reads save files the user picks
+  (PC nightmare.0-5, PS1 memory card images, N64 Controller Pak images, single exported saves) inside the
+  browser: nothing is uploaded or stored. Notes: docs/formats/saves.md.
+  Open through tools/viewers/serve.py (http://127.0.0.1:8765/saves.html).
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --surface:#ffffff; --panel:#f6f6f6; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --border:#dddddd;
+    --good:#0c7d3f; --bad:#c62828; --warn:#a35b00;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface:#191919; --panel:#212121; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --border:#363636;
+    --good:#4cc47f; --bad:#ff6b6b; --warn:#f0a040;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:16px 20px 40px; }
+  h1 { font-size:19px; margin:0 0 4px; font-weight:600; }
+  h2 { font-size:15px; margin:28px 0 0; font-weight:600; }
+  h3 { font-size:14px; margin:18px 0 4px; font-weight:600; }
+  p { margin:6px 0; max-width:940px; }
+  .sub { color:var(--ink2); font-size:13px; margin:2px 0 8px; font-weight:400; }
+  code, pre { font:12px Consolas, monospace; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; margin:10px 0 4px; font-size:13px; }
+  button { font:inherit; font-size:13px; color:var(--ink); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:3px 10px; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  select, input[type=number], input[type=text] { font:inherit; font-size:13px; color:var(--ink); background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:3px 6px; }
+  input[type=number] { width:5em; }
+  .form { display:grid; grid-template-columns:max-content auto; gap:6px 12px; align-items:center; font-size:13px; }
+  .form label { color:var(--ink2); }
+  .two { display:flex; flex-wrap:wrap; gap:18px 36px; align-items:flex-start; margin-top:10px; }
+  .pwrow { display:flex; align-items:center; gap:6px; margin:4px 0; }
+  .pwrow .lbl { width:34px; color:var(--ink2); font-size:12px; }
+  .sym { width:62px; min-height:66px; border:1px solid var(--border); border-radius:8px; padding:5px 2px 3px; text-align:center; background:var(--panel); }
+  .sym.empty { background:none; border-style:dashed; }
+  .sym svg { width:26px; height:26px; display:block; margin:0 auto; }
+  .sym .nm { font-size:11px; color:var(--ink2); line-height:1.2; margin-top:2px; }
+  .glyph { stroke:var(--ink); fill:none; stroke-width:2; stroke-linejoin:round; }
+  .glyph .f { fill:var(--ink); stroke:none; }
+  .keys { display:grid; grid-template-columns:repeat(4, max-content); gap:6px; margin:10px 0 6px; }
+  .key { display:flex; gap:8px; align-items:center; padding:5px 10px; }
+  .key svg { width:22px; height:22px; }
+  .key span { font-size:12px; text-align:left; line-height:1.25; }
+  .key span i { color:var(--ink2); font-style:normal; }
+  table { border-collapse:collapse; font-size:13px; margin-top:8px; }
+  th, td { border-bottom:1px solid var(--grid); padding:5px 9px; text-align:left; vertical-align:top; }
+  th { color:var(--ink2); font-weight:600; }
+  td.off { font:12px Consolas, monospace; color:var(--ink2); white-space:nowrap; }
+  td.nw { white-space:nowrap; }
+  .wide { overflow-x:auto; }
+  .ok { color:var(--good); font-weight:600; }
+  .no { color:var(--bad); font-weight:600; }
+  .warn { color:var(--warn); font-weight:600; }
+  .tag { font-size:11px; font-weight:600; letter-spacing:.02em; border:1px solid var(--ink2); border-radius:4px; padding:0 4px; color:var(--ink2); white-space:nowrap; }
+  .drop { display:block; border:1px dashed var(--ink2); border-radius:8px; padding:14px 16px; margin-top:10px; background:var(--panel); color:var(--ink2); font-size:13px; }
+  .drop.over { border-color:var(--ink); color:var(--ink); }
+  .drop input { display:block; margin-bottom:6px; color:var(--ink); }
+  .file { border-top:1px solid var(--border); margin-top:16px; }
+  .rec { border:1px solid var(--border); border-radius:8px; padding:8px 14px 12px; margin-top:12px; }
+  .rechead { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:baseline; }
+  .rechead b { font-size:14px; }
+  .titlebox { display:flex; gap:14px; align-items:center; margin:8px 0 2px; }
+  canvas.icon { width:64px; height:64px; image-rendering:pixelated; border:1px solid var(--border); border-radius:4px; background:repeating-conic-gradient(var(--grid) 0 25%, transparent 0 50%) 0 0 / 8px 8px; }
+  .noicon { width:64px; height:64px; border:1px dashed var(--border); border-radius:4px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:10px; color:var(--ink2); line-height:1.2; padding:2px; }
+  .items { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:2px 14px; font-size:12px; margin-top:4px; }
+  .items .z { color:var(--ink2); }
+  pre.hex { background:var(--panel); border-radius:6px; padding:8px 10px; overflow-x:auto; margin:6px 0 0; }
+  details { margin-top:8px; font-size:13px; }
+  summary { cursor:pointer; color:var(--ink2); }
+  .rules { border:1px solid var(--border); border-radius:8px; padding:2px 16px 10px; margin-top:14px; background:var(--panel); }
+  .rules ul { margin:6px 0; padding-left:20px; }
+  .rules li { margin:5px 0; max-width:920px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Saves and passwords: PS1, N64 and PC</h1>
+  <p class="sub">How the six programs keep a game between sessions: the 8-symbol passwords of the PS1 (Europe,
+    Germany, USA) and N64 programs, and the 384-byte save record that all of them write (PS1 memory card,
+    N64 Controller Pak, PC files). No game data is loaded. Notes: <code>docs/formats/saves.md</code>;
+    the format check: <code>tools/engine/passwords.py</code>.</p>
+  <div class="toolbar">
+    <button id="themeBtn" title="Switch between light and dark">Light / dark</button>
+  </div>
+
+  <h2>1. Make a password</h2>
+  <p class="sub">The password a version shows at the end of a level for this game state. The PS1 and the N64 use the same
+    eight values; only the buttons differ. <span class="tag">CONFIRMED by running</span> each program's own encoder
+    on all 10,560 states.</p>
+  <div class="two">
+    <div class="form" id="encForm">
+      <label for="eN">Levels finished</label><select id="eN"></select>
+      <label for="eH">Hero</label><select id="eH"><option value="0">Ignatius</option><option value="1">Nadia</option></select>
+      <label for="eX">Lives</label><span><input id="eX" type="number" min="0" max="99" value="3"> <span class="sub" id="eXnote"></span></span>
+      <label for="eU">Weapon upgrade</label><select id="eU"><option>0</option><option>1</option><option>2</option><option>3</option></select>
+      <label for="eD">Hard</label><span><input id="eD" type="checkbox"></span>
+    </div>
+    <div>
+      <div id="encOut"></div>
+      <p class="sub" id="encVals"></p>
+    </div>
+  </div>
+  <div class="wide" id="encVerdict"></div>
+
+  <h2>2. Type a password</h2>
+  <p class="sub">Press the buttons (or type the values 0&ndash;7) and see what each version makes of it.
+    <span class="tag">CONFIRMED by running</span> each program's own checker on 24,561 passwords.</p>
+  <div class="keys" id="keys"></div>
+  <div class="toolbar">
+    <button id="kDel">Delete</button>
+    <button id="kClr">Clear</button>
+    <label for="dVals" class="sub" style="margin:0">Values</label>
+    <input id="dVals" type="text" size="16" placeholder="e.g. 0 1 0 6 0 3 2 3" autocomplete="off">
+  </div>
+  <div class="pwrow" id="slots"></div>
+  <div id="decOut"></div>
+  <div class="wide" id="decVerdict"></div>
+
+  <h2>3. Read a save file</h2>
+  <p class="sub">Pick or drop your own save files. They are read here in the browser; nothing is uploaded or kept.
+    Understood: a PC <code>nightmare.0</code>&ndash;<code>5</code> (the game folder), a PS1 memory card image (raw
+    <code>.mcr</code> / <code>.mcd</code> / <code>.mc</code> / <code>.srm</code>, DexDrive <code>.gme</code>, PSP
+    <code>.vmp</code>), an N64 Controller Pak image (raw <code>.mpk</code>, also four-pak files, DexDrive
+    <code>.n64</code>), and single exported saves (searched for the record).</p>
+  <label class="drop" id="drop"><input type="file" id="files" multiple>or drop files here</label>
+  <div id="results"></div>
+
+  <h2>4. How each version saves</h2>
+  <div class="wide" id="versions"></div>
+
+  <h2>5. The save record (0x180 bytes)</h2>
+  <p class="sub">The same layout in every version (the PS1 memory card's first three 128-byte frames: header, icon, then
+    the game's own data). The PS1 and the PC store numbers little-endian, the N64 big-endian.</p>
+  <div class="wide" id="layout"></div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const hex = (v, n) => "0x" + v.toString(16).toUpperCase().padStart(n || 1, "0");
+
+// ---- the password format (tools/engine/passwords.py has the same, checked against the code) ----
+const PS1 = ["Triangle", "Circle", "Cross", "Square", "Up", "Down", "Left", "Right"];
+const N64 = ["C-up", "C-right", "C-down", "C-left", "Up", "Down", "Left", "Right"];
+const REFUSED = [6, 4, 2, 3, 5, 0, 3, 5];     // valid, but blocked by Europe, Germany and the N64
+const cmod = (a, b) => a % b;                  // JavaScript's % keeps the sign of a, like C
+const HERO = ["Ignatius", "Nadia"];
+const FULL = [0x1000, 0xC0C];                  // full health the password screen gives each hero
+
+function encode(n, hero, lives, upg, hard) {
+  const x = Math.min(lives, 31);
+  return [hero * 4 + ((n >> 3) & 3), n & 7, (x >> 2) & 7, (x & 3) * 2 + ((upg >> 1) & 1),
+          (upg & 1) + hard * 4, cmod(n - 1 + x, 7), cmod(n + 1 + upg, 7), cmod(x + upg, 7)];
+}
+function decode(v) {
+  const n = (v[0] & 3) * 8 + v[1], x = v[2] * 4 + ((v[3] >> 1) & 3), u = (v[3] & 1) * 2 + (v[4] & 1);
+  const want = [cmod(n + x - 1, 7), cmod(n + u + 1, 7), cmod(x + u, 7)];
+  const bad = [5, 6, 7].filter((k, i) => v[k] !== want[i]);
+  return {n, hero: v[0] >> 2, lives: x, upg: u, hard: (v[4] >> 2) & 1, bit: (v[4] >> 1) & 1, want, bad,
+          tooHigh: n > 20, refusedOne: REFUSED.slice(0, 7).every((s, i) => v[i] === s)};
+}
+
+// ---- symbols: plain shapes for the PS1 face buttons, a circle with an arrow for the N64 C buttons ----
+function glyph(sys, v) {
+  let body;
+  if (v >= 4) {
+    const dir = [0, 2, 3, 1][v - 4];
+    body = `<path class="f" d="M12 3.5 L20.5 13 H15 V20.5 H9 V13 H3.5 Z" transform="rotate(${dir * 90} 12 12)"/>`;
+  } else if (sys === "ps1") {
+    body = ['<path d="M12 4.5 L20 18.5 H4 Z"/>', '<circle cx="12" cy="12" r="7.5"/>',
+            '<path d="M5.5 5.5 L18.5 18.5 M18.5 5.5 L5.5 18.5"/>', '<rect x="5" y="5" width="14" height="14"/>'][v];
+  } else {
+    body = `<circle cx="12" cy="12" r="9.5"/><path class="f" d="M12 6 L17 14.5 H7 Z" transform="rotate(${v * 90} 12 12)"/>`;
+  }
+  return `<svg viewBox="0 0 24 24" class="glyph" aria-hidden="true">${body}</svg>`;
+}
+const symTile = (sys, v) => v == null ? '<div class="sym empty"></div>' :
+  `<div class="sym" title="value ${v}">${glyph(sys, v)}<div class="nm">${(sys === "ps1" ? PS1 : N64)[v]}</div></div>`;
+const pwRows = vals => ["ps1", "n64"].map(sys =>
+  `<div class="pwrow"><span class="lbl">${sys.toUpperCase()}</span>${vals.map(v => symTile(sys, v)).join("")}</div>`).join("");
+const valName = v => `${v} (${PS1[v]} / ${N64[v]})`;
+
+// ---- what each version does with a typed password (from the runs; docs/formats/saves.md) ----
+function verdicts(r) {
+  const valid = !r.bad.length && !r.tooHigh;
+  const why = r.tooHigh ? `the level number is ${r.n}; the most is 20` :
+    r.bad.map(k => `symbol ${k + 1} should be ${valName(r.want[k - 5])}`).join("; ");
+  const what = `level ${r.n + 1}, ${HERO[r.hero]}, ${r.lives} lives, weapon upgrade ${r.upg}, ${r.hard ? "Hard" : "not Hard"}; ` +
+    `full health (${hex(FULL[r.hero], 3)}), the pistol selected`;
+  const fin = r.n === 20;
+  const wrong = m => `<span class="no">Wrong password</span> (menu ${m}): ${esc(why)}.`;
+  const eg = !valid ? wrong(24) : r.refusedOne ?
+      '<span class="no">Refused</span> (menu 24), although every check matches: Europe, Germany and the N64 block exactly this one password (finished game, Nadia, 9 lives, upgrade 3, Hard).' :
+    fin ? `<span class="ok">Accepted as a finished game</span>: ${HERO[r.hero]}, ${r.lives} lives, upgrade ${r.upg}; the level counter is set to 19 (the last level), cheat entries 8 (Start &lt;level&gt;), 0 (Unlimited) and 3 (Play Monster) are unlocked, and the cheat menu (38) opens with the level chooser and the hero choice.` :
+    `<span class="ok">Accepted</span>: ${what}. Opens Choose Level (menu 35) at that level.`;
+  const usa = !valid ? wrong(25) :
+    fin ? `<span class="warn">Accepted, but</span> the level counter stays at 20, one past the last level, and the main menu (11) opens; entries 8, 0 and 3 are unlocked. What starting a game then does is not checked yet.` :
+    `<span class="ok">Accepted</span>: ${what}. The level starts at once (no Choose Level).`;
+  const n64 = !valid ? wrong(26) : r.refusedOne ? '<span class="no">Refused</span> (menu 26), as in Europe.' :
+    fin ? '<span class="ok">Accepted as a finished game</span>, as in Europe, with the N64 cheat menu (41).' :
+    `<span class="ok">Accepted</span>: ${what}. The level starts at once.`;
+  let rows = [["Europe, Germany", eg], ["USA", usa], ["N64", n64],
+              ["Japan, PC", "No password code in these programs: a password cannot be used."]];
+  let notes = [];
+  if (valid && r.n === 0) notes.push("No version ever shows this password (the first one shown is after level 1), but the checkers accept it.");
+  if (valid && r.bit) notes.push("Symbol 5 has its unused bit set (value 2 or 3, 6 or 7): the checkers ignore it, so this is a second spelling of a password the game shows differently.");
+  return `<table><tr><th>Version</th><th>What typing it and pressing Enter does</th></tr>` +
+    rows.map(([a, b]) => `<tr><td class="nw">${a}</td><td>${b}</td></tr>`).join("") + "</table>" +
+    notes.map(t => `<p class="sub">${t}</p>`).join("");
+}
+
+// ---- section 1 ----
+for (let n = 1; n <= 20; n++)
+  $("eN").insertAdjacentHTML("beforeend", `<option value="${n}">${n}${n === 20 ? " (game finished)" : " (next: level " + (n + 1) + ")"}</option>`);
+function updateEnc() {
+  const n = +$("eN").value, h = +$("eH").value, u = +$("eU").value, d = $("eD").checked ? 1 : 0;
+  let x = Math.max(0, Math.floor(+$("eX").value || 0));
+  $("eXnote").textContent = x > 31 ? "the game lowers this to 31, the most a password holds" : "";
+  const v = encode(n, h, x, u, d);
+  $("encOut").innerHTML = pwRows(v);
+  $("encVals").textContent = "Values: " + v.join(" ");
+  $("encVerdict").innerHTML = verdicts(decode(v));
+}
+["eN", "eH", "eX", "eU", "eD"].forEach(id => $(id).addEventListener("input", updateEnc));
+updateEnc();
+
+// ---- section 2 ----
+let typed = [];
+for (let v = 0; v < 8; v++) {
+  const b = document.createElement("button");
+  b.className = "key";
+  b.innerHTML = `${glyph("ps1", v)}${glyph("n64", v)}<span>${PS1[v]}<br><i>${N64[v]}</i></span>`;
+  b.title = `value ${v}`;
+  b.addEventListener("click", () => { if (typed.length < 8) { typed.push(v); updateDec(true); } });
+  $("keys").appendChild(b);
+}
+$("kDel").addEventListener("click", () => { typed.pop(); updateDec(true); });
+$("kClr").addEventListener("click", () => { typed = []; updateDec(true); });
+$("dVals").addEventListener("input", () => {
+  typed = ($("dVals").value.match(/[0-7]/g) || []).slice(0, 8).map(Number);
+  updateDec(false);
+});
+function updateDec(fromKeys) {
+  if (fromKeys) $("dVals").value = typed.join(" ");
+  const shown = typed.concat(Array(8 - typed.length).fill(null));
+  $("slots").innerHTML = '<span class="lbl"></span>' + shown.map((v, k) => v == null ? symTile("ps1", null) :
+    `<div class="sym" title="value ${v}">${glyph("ps1", v)}${glyph("n64", v)}<div class="nm">${v}</div></div>`).join("");
+  if (typed.length < 8) {
+    $("decOut").innerHTML = `<p class="sub">${8 - typed.length} more symbol${typed.length === 7 ? "" : "s"} to go.</p>`;
+    $("decVerdict").innerHTML = "";
+    return;
+  }
+  const r = decode(typed);
+  const valid = !r.bad.length && !r.tooHigh;
+  $("decOut").innerHTML = `<p>It holds: level number ${r.n} (${r.n === 20 ? "the game is finished" : "level " + (r.n + 1) + " next"}), ` +
+    `${HERO[r.hero]}, ${r.lives} lives, weapon upgrade ${r.upg}, ${r.hard ? "Hard" : "not Hard"}. ` +
+    `Check symbols 6&ndash;8: ${valid ? '<span class="ok">all match</span>' : '<span class="no">' + (r.tooHigh && !r.bad.length ? "match, but the level is too high" : "do not match") + "</span>"}.</p>`;
+  $("decVerdict").innerHTML = verdicts(r);
+}
+updateDec(true);
+
+// ---- section 3: save files ----
+const ITEMS = ["0 (no item)", "1 ATR mine (in no level)", "2 EXP explosive", "3 REP confusion", "4 FRZ frost",
+  "5 CHC dynamite", "6 FLH flash", "7 NAP fire", "8 GAT gun (does nothing)", "9 CUT blade", "10 NRF full health",
+  "11 NRP a third of health", "12 ATO fighting", "13 pistol", "14 LIV extra life", "15 (shows 12 in use)", "16 (unused)"];
+const CHEATS = ["Unlimited", "Reduce", "Cut Body", "Play Monster", "Disable Combos", "Play Blur",
+  "nameless (MAP20 test room)", "Debug", "Start <level>", "Play Track Options"];
+const UNLOCK = [8, 9, 0, 2, 1, 3, 4, 6, 5, 7];   // +0x161..+0x16A: entry each byte unlocks on loading
+const ONOFF = [0, 2, 1, 3, 4, 6, 5, 7];          // +0x16B..+0x172: entry each byte switches on
+const CARD_NAMES = {"BASLUS-00582": "PS1 USA", "BESCES-00582": "PS1 Europe", "BESCES-00684": "PS1 Germany",
+                    "BISIPS-60027": "PS1 Japan"};
+const FONT = "\0" + "?".repeat(14) + " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ!\"#'*+,-./:=?@";  // the N64 game's table
+const sjis = new TextDecoder("shift_jis");
+
+function ascii(u8, a, b) {
+  let s = "";
+  for (let k = a; k < b && u8[k]; k++) s += u8[k] >= 32 && u8[k] < 127 ? String.fromCharCode(u8[k]) : "?";
+  return s;
+}
+function n64text(u8, a, n) {
+  let s = "";
+  for (let k = 0; k < n && u8[a + k]; k++) s += u8[a + k] < FONT.length ? FONT[u8[a + k]] : "·";
+  return s;
+}
+function readRecord(u8, off, order) {
+  const rec = u8.slice(off, off + 0x180);
+  if (rec.length < 0x180) return null;
+  const dv = new DataView(rec.buffer);
+  let sum = 0;
+  for (let k = 0; k < 0x17C; k++) sum = (sum + rec[k]) >>> 0;
+  const le = dv.getUint32(0x17C, true), be = dv.getUint32(0x17C, false);
+  let sumOk = false;
+  if (le === sum && order !== "be") { order = "le"; sumOk = true; }
+  else if (be === sum) { order = "be"; sumOk = true; }
+  else if (le === sum) { order = "le"; sumOk = true; }
+  order = order || "le";
+  const L = order === "le", u16 = o => dv.getUint16(o, L);
+  let end = 4;
+  while (end < 0x44 && rec[end]) end++;
+  return {rec, order, sum, sumOk, stored: dv.getUint32(0x17C, L),
+          magic: rec[0] === 0x53 && rec[1] === 0x43, flag: rec[2], blocks: rec[3],
+          title: sjis.decode(rec.slice(4, end)),
+          next: u16(0x100), hero: u16(0x102), lives: u16(0x104), health: u16(0x106), upg: u16(0x108), slot: u16(0x10A),
+          items: Array.from({length: 17}, (_, k) => u16(0x10C + 2 * k)),
+          items2: Array.from({length: 17}, (_, k) => u16(0x12E + 2 * k)),
+          music: u16(0x150), fx: u16(0x152), sx: rec[0x154], sy: rec[0x155], bright: u16(0x156), hard: rec[0x158],
+          calib: [...rec.slice(0x159, 0x161)], unlock: [...rec.slice(0x161, 0x16B)], onoff: [...rec.slice(0x16B, 0x173)],
+          n64: [...rec.slice(0x173, 0x176)], spare: [...rec.slice(0x176, 0x17C)]};
+}
+function parseCard(c, res) {
+  for (let k = 1; k < 16; k++) {
+    const f = k * 128;
+    if (c[f] !== 0x51) continue;                       // 0x51 = first block of a save in use
+    const name = ascii(c, f + 10, f + 30);
+    const tag = Object.keys(CARD_NAMES).find(t => name.startsWith(t));
+    if (!tag) { res.others.push(`block ${k}: ${name || "(no name)"}`); continue; }
+    res.records.push({where: `block ${k}, save name ${name}`, version: CARD_NAMES[tag], r: readRecord(c, k * 0x2000, "le")});
+  }
+}
+function parsePak(p, res, num) {
+  const dv = new DataView(p.buffer, p.byteOffset, p.length);
+  for (let k = 0; k < 16; k++) {
+    const o = 0x300 + 32 * k;                          // note table: pages 3 and 4
+    const game = dv.getUint32(o), company = dv.getUint16(o + 4);
+    if (!game && !company) continue;
+    let page = p[o + 7];
+    const pages = [];
+    while (pages.length < 128 && page >= 5 && page < 128 && !pages.includes(page)) {
+      pages.push(page);
+      const next = dv.getUint16(0x100 + 2 * page);     // inode table: page 1; 1 = last page
+      if (next === 1 || next >> 8) break;
+      page = next;
+    }
+    const ours = game === 0x4E4E4345 && company === 0x3532;
+    res.notes.push({pak: num, k, game: ascii(new Uint8Array([game >>> 24, (game >> 16) & 255, (game >> 8) & 255, game & 255]), 0, 4),
+                    company: ascii(new Uint8Array([company >> 8, company & 255]), 0, 2), name: n64text(p, o + 16, 16),
+                    ext: n64text(p, o + 12, 4), pages, ours});
+    if (ours) {
+      const data = new Uint8Array(pages.length * 256);
+      pages.forEach((pg, i) => data.set(p.subarray(pg * 256, pg * 256 + 256), i * 256));
+      res.records.push({where: `${num ? "pak " + num + ", " : ""}note ${k + 1}, pages ${pages.join(" → ")}`,
+                        version: "N64", r: data.length >= 0x180 ? readRecord(data, 0, "be") : null});
+    }
+  }
+}
+function scan(u8, res) {
+  for (let o = 0; o + 0x180 <= u8.length; o++) {
+    if (u8[o] !== 0x53 || u8[o + 1] !== 0x43 || u8[o + 2] !== 0x11 || u8[o + 3] !== 0x01) continue;
+    const r = readRecord(u8, o, null);
+    if (r.sumOk) res.records.push({where: `offset ${hex(o)}`, r,
+      version: r.order === "be" ? "N64" : u8.length === 0x180 ? "PC (or a PS1 export)" : "PS1 or PC"});
+  }
+  if (!res.records.length && u8.length === 0x180)
+    res.records.push({where: "the whole file", version: "?", r: readRecord(u8, 0, null)});
+  res.kind = u8.length === 0x180 ? "a single save record (the PC's nightmare.N files are exactly this)" :
+    "not a card or pak image: searched for save records";
+}
+function analyse(name, u8) {
+  const res = {name, size: u8.length, kind: "", wrapper: "", records: [], others: [], notes: []};
+  const at = (o, s) => [...s].every((ch, i) => u8[o + i] === ch.charCodeAt(0));
+  let off = 0;
+  if (at(0, "123-456-STD")) {
+    res.wrapper = "DexDrive";
+    off = u8.length >= 0xF40 + 0x20000 && at(0xF40, "MC") ? 0xF40 : 0x1040;
+  } else if (u8[0] === 0 && at(1, "PMV")) { res.wrapper = "PSP / Vita"; off = 0x80; }
+  const body = u8.subarray(off);
+  if (body.length >= 0x20000 && body[0] === 0x4D && body[1] === 0x43) {
+    res.kind = "PS1 memory card";
+    parseCard(body.subarray(0, 0x20000), res);
+  } else if (body.length >= 0x8000 && body.length % 0x8000 === 0 && body.length <= 0x20000) {
+    const n = body.length / 0x8000;
+    res.kind = n > 1 ? `N64 Controller Pak image (${n} paks)` : "N64 Controller Pak image";
+    for (let k = 0; k < n; k++) parsePak(body.subarray(k * 0x8000, (k + 1) * 0x8000), res, n > 1 ? k + 1 : 0);
+  }
+  if (!res.records.length && !res.notes.length) scan(u8, res);
+  return res;
+}
+function iconCanvas(rec) {
+  if (!rec.slice(0x60, 0x100).some(b => b)) return null;
+  const dv = new DataView(rec.buffer), pal = [];
+  for (let k = 0; k < 16; k++) pal.push(dv.getUint16(0x60 + 2 * k, true));   // PS1 15-bit colours
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 16;
+  cv.className = "icon";
+  const ctx = cv.getContext("2d"), img = ctx.createImageData(16, 16);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const b = rec[0x80 + y * 8 + (x >> 1)], c = pal[x & 1 ? b >> 4 : b & 15], p = (y * 16 + x) * 4;
+    img.data[p] = (c & 31) * 255 / 31; img.data[p + 1] = ((c >> 5) & 31) * 255 / 31;
+    img.data[p + 2] = ((c >> 10) & 31) * 255 / 31; img.data[p + 3] = c ? 255 : 0;
+  }
+  ctx.putImageData(img, 0, 0);
+  return cv;
+}
+function hexDump(rec) {
+  let s = "";
+  for (let o = 0; o < rec.length; o += 16)
+    s += "+" + o.toString(16).padStart(3, "0") + "  " + [...rec.slice(o, o + 16)].map(b => b.toString(16).padStart(2, "0")).join(" ") + "\n";
+  return s;
+}
+function renderRecord(x) {
+  const box = document.createElement("div");
+  box.className = "rec";
+  const r = x.r;
+  if (!r) { box.innerHTML = `<b>${esc(x.version)}</b> ${esc(x.where)}: too short to hold a save.`; return box; }
+  const n64 = r.order === "be";
+  const full = FULL[r.hero] || 0x1000;
+  const next = r.next === 20 ? "20: the game is finished (loading it starts again at level 1; see section 4)" :
+    r.next < 20 ? `${r.next} → level ${r.next + 1} of 20` : `${r.next} (out of range)`;
+  const unlocked = r.unlock.map((b, i) => b ? CHEATS[UNLOCK[i]] : null).filter(Boolean);
+  const on = r.onoff.map((b, i) => b ? CHEATS[ONOFF[i]] : null).filter(Boolean);
+  const rows = [
+    ["+0x000", "Header", r.magic ? `'SC', icon flag ${hex(r.flag, 2)}, ${r.blocks} block` : '<span class="warn">no \'SC\' header</span>'],
+    ["+0x004", "Title (Shift-JIS)", esc(r.title) || "(empty)"],
+    ["+0x100", "Level to play next", next],
+    ["+0x102", "Hero", HERO[r.hero] || r.hero],
+    ["+0x104", "Lives", r.lives],
+    ["+0x106", "Health", `${hex(r.health, 4)} (${Math.round(100 * r.health / full)}% of ${HERO[r.hero] || "the hero"}'s full ${hex(full, 4)})`],
+    ["+0x108", "Weapon upgrade", r.upg],
+    ["+0x10A", "Selected item slot", ITEMS[r.slot] || r.slot],
+    ["+0x150", "Music volume", r.music],
+    ["+0x152", "Effects volume", r.fx],
+    ["+0x154", "Screen position x, y", `${r.sx}, ${r.sy} (defaults 10, 5)`],
+    ["+0x156", "Brightness", r.bright],
+    ["+0x158", "Hard", r.hard ? "yes" : "no"],
+    ["+0x159", "Stick calibration", r.calib.map(b => hex(b, 2)).join(" ")],
+    ["+0x161", "Cheat entries unlocked", unlocked.length ? esc(unlocked.join(", ")) : "none"],
+    ["+0x16B", "Cheats switched on", on.length ? esc(on.join(", ")) : "none"],
+    ["+0x173", "N64 options", n64 || r.n64.some(b => b) ?
+      `View Combos ${r.n64[0] ? "on" : "off"}, Rumble Pak ${r.n64[1] ? "on" : "off"}, Adrenaline ${r.n64[2] ? "on" : "off"}${n64 ? "" : " (set, but only the N64 reads these)"}` : "(PS1 and PC: unused, 0)"],
+    ["+0x176", "Unused", r.spare.some(b => b) ? r.spare.map(b => hex(b, 2)).join(" ") : "0"],
+    ["+0x17C", "Checksum", `stored ${hex(r.stored, 8)}, byte sum ${hex(r.sum, 8)}: ` +
+      (r.sumOk ? '<span class="ok">matches</span>' : '<span class="no">does not match: the game refuses this save</span>')]];
+  const canPw = r.sumOk && r.next >= 1 && r.next <= 20 && r.hero <= 1 && r.upg <= 3;
+  box.innerHTML = `<div class="rechead"><b>${esc(x.version)}</b><span class="sub">${esc(x.where)} · ${n64 ? "big-endian (N64)" : "little-endian (PS1 / PC)"}</span></div>
+    <div class="titlebox"><span class="iconslot"></span><div>${esc(r.title) || '<span class="sub">no title</span>'}</div></div>
+    <table>${rows.map(([o, f, v]) => `<tr><td class="off">${o}</td><td class="nw">${f}</td><td>${v}</td></tr>`).join("")}</table>
+    <details><summary>Item counts (+0x10C) and the second table (+0x12E)</summary>
+      <div class="items">${r.items.map((c, k) => `<div class="${c ? "" : "z"}">${esc(ITEMS[k])}: <b>${c}</b>${r.items2[k] ? ` <span class="sub">/ ${r.items2[k]}</span>` : ""}</div>`).join("")}</div>
+      <p class="sub">After the slash: the second table, when not 0 (copied from the PC's 0x9335A8; meaning not known yet).</p></details>
+    <details><summary>All 384 bytes</summary><pre class="hex">${hexDump(r.rec)}</pre></details>
+    <div class="toolbar"><button class="pwbtn" ${canPw ? "" : "disabled"}>Show this save as a password</button></div>`;
+  const ic = iconCanvas(r.rec);
+  const slot = box.querySelector(".iconslot");
+  if (ic) slot.replaceWith(ic);
+  else slot.outerHTML = `<div class="noicon">no icon${n64 ? " (the N64 leaves it empty)" : ""}</div>`;
+  box.querySelector(".pwbtn").addEventListener("click", () => {
+    $("eN").value = r.next; $("eH").value = r.hero; $("eX").value = r.lives; $("eU").value = r.upg; $("eD").checked = !!r.hard;
+    updateEnc();
+    $("eN").scrollIntoView({behavior: "smooth", block: "center"});
+  });
+  return box;
+}
+function renderFile(res) {
+  const sec = document.createElement("section");
+  sec.className = "file";
+  let h = `<h3>${esc(res.name)} <span class="sub">${res.size.toLocaleString("en")} bytes · ${esc(res.kind)}${res.wrapper ? " (" + esc(res.wrapper) + " header)" : ""}</span></h3>`;
+  if (res.notes.length)
+    h += `<table><tr><th>Note</th><th>Company</th><th>Game code</th><th>Name</th><th>Pages</th></tr>` +
+      res.notes.map(n => `<tr><td>${n.pak ? "pak " + n.pak + ", " : ""}${n.k + 1}</td><td>${esc(n.company)}</td><td>${esc(n.game)}</td><td>${esc(n.name)}${n.ext ? "." + esc(n.ext) : ""}${n.ours ? ' <span class="tag">this game</span>' : ""}</td><td>${n.pages.length}</td></tr>`).join("") + "</table>";
+  if (res.others.length) h += `<p class="sub">Other saves on the card: ${esc(res.others.join("; "))}.</p>`;
+  if (!res.records.length) h += `<p>No save of this game found.</p>`;
+  sec.innerHTML = h;
+  res.records.forEach(x => sec.appendChild(renderRecord(x)));
+  return sec;
+}
+async function readFiles(list) {
+  for (const f of list) {
+    const u8 = new Uint8Array(await f.arrayBuffer());
+    $("results").prepend(renderFile(analyse(f.name, u8)));
+  }
+}
+window.readSaveBytes = (name, u8) => $("results").prepend(renderFile(analyse(name, u8)));   // for testing
+$("files").addEventListener("change", e => readFiles(e.target.files));
+const drop = $("drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); readFiles(e.dataTransfer.files); });
+
+// ---- sections 4 and 5: reference tables ----
+const C = '<span class="tag">CONFIRMED in code</span>', R = '<span class="tag">CONFIRMED by running</span>',
+      H = '<span class="tag">HYPOTHESIS</span>', U = '<span class="sub">not checked</span>';
+const VERS = [
+  ["", "PS1 Europe, Germany, Japan", "PS1 USA", "N64", "PC"],
+  ["Where", "memory card, one save named BESCES-00582 (Germany BESCES-00684, Japan BISIPS-60027) " + C,
+   "memory card, one save named BASLUS-00582 " + C,
+   'Controller Pak note "NGHTMR CREATURES", company 52, game code NNCE, 2 pages (512 bytes) for the 384-byte record ' + R,
+   "six files nightmare.0&ndash;5, 384 bytes each " + C],
+  ["Byte order, icon", "little-endian; the save icon is copied in", "little-endian; icon copied in",
+   "big-endian; no icon: the copy routine is empty, the area stays 0 " + R, "little-endian; no icon (the copy routine is empty) " + C],
+  ["Passwords", "Europe and Germany yes " + R + "; Japan none " + C, "yes " + R, "yes " + R, "none " + C],
+  ["Loading a save", "Europe and Japan: Choose Level (menu 35) at the saved level; restores the volumes and brightness " + C + "; Germany " + U,
+   "the level starts at once " + C, "the level starts at once; restores the volumes, brightness and the three N64 options " + C,
+   "the level starts at once; volumes and brightness come from the PC's own settings instead " + C],
+  ["Loading a finished game", "Europe and Japan: level 1, entries 8, 0 and 3 unlocked, cheat menu (38) and hero choice " + C + "; Germany " + U,
+   "level 1 and the main menu (11), no unlocking " + C, "as Europe, with the N64 cheat menu (41) " + C, "as Europe " + C],
+  ["Checks when saving", "card state, an existing save (asks before overwriting), free space, the write result: an error screen for each (menus 0x1D, 0x11, 0x1E, 0x13, 0x15) " + C,
+   "the same checks (menus 0x1E, 0x12, 0x1F, 0x14, 0x16) " + C,
+   "Pak state, an existing note, free pages; but the write result is ignored and the free note slots are not checked: “Saving Ok...” appears even when writing failed " + C + " (the effect " + H + ")",
+   "the same checks as the PS1, same menu numbers " + C]];
+$("versions").innerHTML = "<table>" + VERS.map((row, i) => "<tr>" + row.map((c, j) =>
+  i === 0 ? `<th>${c}</th>` : j === 0 ? `<td class="nw"><b>${c}</b></td>` : `<td>${c}</td>`).join("") + "</tr>").join("") + "</table>";
+
+const LAYOUT = [
+  ["+0x000", "4", "'S' 'C' 0x11 0x01: PS1 save header (static icon, 1 block)"],
+  ["+0x004", "64", "title, Shift-JIS full-width letters"],
+  ["+0x060", "32", "icon palette (16 colours, 15-bit), PS1 only"],
+  ["+0x080", "128", "icon bitmap (16 &times; 16, 4 bits a pixel), PS1 only"],
+  ["+0x100", "2", "level to play next (the finished level + 1; 20 = game finished)"],
+  ["+0x102", "2", "hero (0 Ignatius, 1 Nadia)"],
+  ["+0x104", "2", "lives"],
+  ["+0x106", "2", "health (from the hero object: PC +0x35A, N64 +0x39E)"],
+  ["+0x108", "2", "weapon upgrade (0&ndash;3)"],
+  ["+0x10A", "2", "selected item slot"],
+  ["+0x10C", "34", "item counts, slots 0&ndash;16"],
+  ["+0x12E", "34", "a second table of 17 values (PC 0x9335A8; meaning not known)"],
+  ["+0x150", "2 + 2", "music volume, effects volume"],
+  ["+0x154", "1 + 1", "screen position x, y"],
+  ["+0x156", "2", "brightness"],
+  ["+0x158", "1", "Hard"],
+  ["+0x159", "8", "stick calibration"],
+  ["+0x161", "10", "1 = cheat entry unlocked: entries 8, 9, 0, 2, 1, 3, 4, 6, 5, 7"],
+  ["+0x16B", "8", "1 = cheat switched on: entries 0, 2, 1, 3, 4, 6, 5, 7"],
+  ["+0x173", "3", "N64 only: View Combos, Rumble Pak, Adrenaline"],
+  ["+0x176", "6", "unused (0)"],
+  ["+0x17C", "4", "checksum: the sum of bytes +0x000..+0x17B"]];
+$("layout").innerHTML = "<table><tr><th>Offset</th><th>Bytes</th><th>Content</th></tr>" +
+  LAYOUT.map(([o, n, t]) => `<tr><td class="off">${o}</td><td>${n}</td><td>${t}</td></tr>`).join("") + "</table>" +
+  `<p class="sub">${C} for the PC and the four PS1 programs (their save and load routines); ${R} for the N64
+  (its own save routine run on marked values; every byte landed where the table says).</p>`;
+
+// ---- theme ----
+const root = document.documentElement, mq = matchMedia("(prefers-color-scheme: dark)");
+root.dataset.theme = mq.matches ? "dark" : "light";
+mq.addEventListener("change", ev => { root.dataset.theme = ev.matches ? "dark" : "light"; });
+$("themeBtn").addEventListener("click", () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; });
+</script>
+</body>
+</html>

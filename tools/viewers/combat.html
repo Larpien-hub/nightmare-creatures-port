@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Combat numbers - every version</title>
+<!--
+  Combat numbers viewer.
+  Shows each character type's life record and damage record in all six programs, as exported from the
+  user's own copies by "tools/engine/combat.py export" (work/viewers/combat/combat.json: game data, local
+  only). This page holds no game data, only labels and the formulas read in the code (GT_GetSubLiveVal,
+  GT_SetPersoLive, GT_PersoTouchePersoPower and their console twins). Notes: docs/engine/combat.md.
+  Open through tools/viewers/serve.py (http://127.0.0.1:8765/combat.html).
+-->
+<style>
+  :root {
+    color-scheme: light;
+    --surface:#ffffff; --panel:#f6f6f6; --ink:#191919; --ink2:#666666; --grid:#e7e7e7; --axis:#c2c2c2; --border:#dddddd;
+    --none:#ececec; --s1:#257de0; --s2:#f47230;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface:#191919; --panel:#212121; --ink:#efefef; --ink2:#9c9c9c; --grid:#303030; --axis:#474747; --border:#363636;
+    --none:#2c2c2c; --s1:#338ced; --s2:#e76624;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--surface); color:var(--ink); font:14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:16px 20px 40px; }
+  h1 { font-size:19px; margin:0 0 4px; font-weight:600; }
+  h2 { font-size:15px; margin:28px 0 0; font-weight:600; }
+  p { margin:6px 0; max-width:960px; }
+  .sub { color:var(--ink2); font-size:13px; margin:2px 0 8px; }
+  code { font:12px Consolas, monospace; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin:12px 0 4px; font-size:13px; }
+  .toolbar label { color:var(--ink2); }
+  select, button { font:inherit; font-size:13px; color:var(--ink); background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:3px 8px; }
+  button { cursor:pointer; }
+  button[aria-pressed="true"] { border-color:var(--ink2); }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 20px; margin:8px 0 4px; padding:0; list-style:none; font-size:13px; color:var(--ink2); }
+  .legend li { display:flex; align-items:center; gap:7px; }
+  .ramp { display:inline-block; width:170px; height:12px; border-radius:3px; }
+  .ring { display:inline-block; width:14px; height:14px; border-radius:3px; background:var(--none); box-shadow:inset 0 0 0 2px var(--s2); }
+  .zero { display:inline-block; width:14px; height:14px; border-radius:3px; background:var(--none); }
+  .chart { position:relative; overflow-x:auto; }
+  svg { display:block; width:100%; overflow:visible; }
+  svg text { fill:var(--ink2); font-size:12px; font-family:system-ui, "Segoe UI", sans-serif; }
+  svg .lab { fill:var(--ink); }
+  svg .cn { font-size:9px; }
+  svg .gh { font-size:11px; }
+  svg .val { fill:var(--ink); }
+  .tip { position:fixed; pointer-events:none; background:var(--surface); color:var(--ink); border:1px solid var(--border); border-radius:6px; padding:6px 10px; font-size:12px; box-shadow:0 2px 10px #0004; max-width:400px; display:none; z-index:2; }
+  .tip .head { color:var(--ink2); margin-bottom:3px; }
+  table { border-collapse:collapse; font-size:13px; margin-top:8px; }
+  th, td { border-bottom:1px solid var(--grid); padding:4px 8px; text-align:left; vertical-align:middle; }
+  th { color:var(--ink2); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  td.diff { box-shadow:inset 0 0 0 2px var(--s2); border-radius:4px; }
+  .wide { overflow-x:auto; }
+  .wide td, .wide th { padding:3px 5px; font-size:12px; }
+  .u { color:var(--ink2); font-size:12px; font-weight:400; }
+  .pcv { color:var(--ink2); font-size:12px; white-space:nowrap; }
+  .bar { display:inline-block; width:90px; height:10px; background:var(--none); border-radius:0 3px 3px 0; vertical-align:middle; position:relative; margin-right:6px; }
+  .bar i { position:absolute; left:0; top:0; bottom:0; background:var(--s1); border-radius:0 3px 3px 0; }
+  .dl { padding-left:18px; }
+  .dl > li { margin:6px 0; }
+  .dl ul { margin:2px 0; padding-left:18px; }
+  .rules { border:1px solid var(--border); border-radius:8px; padding:2px 16px 10px; margin-top:28px; background:var(--panel); }
+  .rules ul { margin:6px 0; padding-left:20px; }
+  .rules li { margin:5px 0; max-width:940px; }
+  .tag { font-size:11px; font-weight:600; letter-spacing:.02em; border:1px solid var(--ink2); border-radius:4px; padding:0 4px; color:var(--ink2); white-space:nowrap; }
+  .warn { border:1px solid var(--border); border-radius:8px; padding:10px 14px; background:var(--panel); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Combat numbers: life and damage in every version</h1>
+  <p class="sub">Each level set holds a <b>life record</b> (8 bytes) and a <b>damage record</b> (one byte per
+    "attack number": 52 on the PC and PS1, 53 on the N64) for every character type it contains. They are read
+    from your own copies by <code>tools/engine/combat.py export</code>; this page only shows them and applies the
+    game's formulas. Notes: <code>docs/engine/combat.md</code>.</p>
+
+  <div class="toolbar">
+    <label for="ver">Version</label> <select id="ver"></select>
+    <label for="diff">Difficulty</label>
+    <select id="diff"><option value="hard">Hard</option><option value="easy">Easy</option></select>
+    <label><input id="marks" type="checkbox" checked> ring what differs from the PC</label>
+    <label><input id="monsters" type="checkbox"> show Play Monster rows</label>
+    <button id="tableBtn" aria-pressed="false">Table view</button>
+    <button id="themeBtn" title="Switch between light and dark">Light / dark</button>
+  </div>
+  <p class="sub" id="status">Loading…</p>
+
+  <section id="content" hidden>
+    <h2>1. Life and defence</h2>
+    <p class="sub">Life 255 = 4,096 internal points. Block chance: the character blocks when a random byte is below
+      it, so 255 means always and 0 never. Burn: how long napalm burns it. Splash: the size of its splash in water.
+      "Where": the levels that use this record (a type usually has one record everywhere); "7/3" = only set 3 of
+      level 7. Sets: PC and PS1 1 = Ignatius, 2 = Nadia, 3 = Play Monster; N64 0 = Ignatius, 1 = Nadia, any other
+      number = the monster type played.</p>
+    <div id="life" class="wide"></div>
+
+    <h2>2. Damage records</h2>
+    <p class="sub">One cell per byte (attack number, top). Darker = higher. In an enemy's row the bytes of the
+      hero's attacks and items are the <b>percent it takes</b> (100 = normal, 0 = immune), bytes 34–38 the
+      <b>damage its blows deal</b>, 39–51 the damage objects and fire do to it. In a hero's row the attack bytes are
+      the <b>damage the hero deals</b>. Hover a cell for its meaning.</p>
+    <ul class="legend" id="legend2"></ul>
+    <div class="chart" id="heat"></div>
+    <div id="heatTable" class="wide" hidden></div>
+
+    <h2>3. Hits to kill</h2>
+    <p class="sub" id="hitsSub"></p>
+    <div class="toolbar">
+      <label><input type="radio" name="mode" value="hero" checked> the hero hits creatures</label>
+      <label><input type="radio" name="mode" value="enemy"> creatures hit the hero</label>
+      <label for="hero">Hero</label> <select id="hero"></select>
+      <span id="heroCtl"><label for="attack">Attack</label> <select id="attack"></select>
+        <label for="level">Weapon level</label>
+        <select id="level"><option value="0">0 (none)</option><option value="1">1 (120 %)</option>
+          <option value="2">2 (140 %)</option><option value="3">3 (150 %)</option></select></span>
+      <span id="enemyCtl" hidden><label for="blow">Blow</label> <select id="blow"></select></span>
+      <label><input id="boss" type="checkbox"> in a boss level (MAP15–18)</label>
+    </div>
+    <div class="chart" id="hits"></div>
+    <div id="hitsTable" class="wide" hidden></div>
+
+    <h2>4. What differs from the PC</h2>
+    <div id="diffs"></div>
+  </section>
+
+  <div class="rules">
+    <h2>What the code does</h2>
+    <ul>
+      <li><b>Damage.</b> When the hero hits an enemy: the hero's byte for that attack, × 120 / 140 / 150 % at weapon
+        level 1 / 2 / 3 (attacks 1–23 only), × the enemy's own byte / 100. When an enemy hits the hero: the enemy's
+        byte (in the boss levels MAP15–18 the hero's own byte instead; a trap's blow counts double). A hit with no
+        attacker (objects, fire) uses the victim's own byte. The result is scaled like the life (× 4,096 / 255),
+        truncating at each step (<code>GT_GetSubLiveVal</code>). <span class="tag">CONFIRMED in code</span></li>
+      <li><b>Easy.</b> Enemies take double damage, except in the demos and the boss levels; the PS1 USA doubles in
+        the boss levels too. Japan's Easy also halves the damage the hero takes and halves every type's block chance
+        at level start (<code>game_main_loop_init</code>). <span class="tag">CONFIRMED in code</span></li>
+      <li><b>Blocking.</b> The Thames creature, the Demon and the Banshee never block, whatever their byte. Every
+        counted hit adds to a hit counter: the hero staggers on the 2nd, an enemy is knocked down on the 5th. The
+        counter's time window never resets (a self-comparison in all six programs), so in practice it counts every
+        such hit. <span class="tag">CONFIRMED in code</span> <span class="tag">effect in play: HYPOTHESIS</span></li>
+      <li><b>Combo action 29.</b> Both heroes have a combo that ends in action 29, but the table that turns an action
+        into an attack number lists action 28 twice and never 29, so that combo hits no one (it can still break
+        objects). Same slip in all six programs. <span class="tag">CONFIRMED in code</span></li>
+      <li><b>N64 switches.</b> The N64 reads four bytes as yes/no switches: 26 the repellent (REP) works, 27 the
+        freeze works (also the FRZ damage), 29 napalm works, and the new byte 52 the CUT vial works. Bytes 26 and 29
+        are not ringed: the PC uses them differently (26 only inside an effect never reached, 29 never).
+        <span class="tag">CONFIRMED in code</span></li>
+      <li><b>This page's model</b> counts damage only: blocks, knock-downs, burning, cut limbs and the hit counter are
+        left out, so the hits are a lower bound. <span class="tag">not checked in play</span></li>
+    </ul>
+  </div>
+  <div class="tip" id="tip"></div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const RAMP = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced", "#338ced", "#257de0",
+              "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"];
+const GROUP_LABEL = { hero: "hero attacks 1–22", item: "items 24–33", enemy: "blows 34–38", object: "objects, fire 39–51" };
+const N64_SWITCHES = [26, 29];
+const S = { ver: "pc", easy: false, marks: true, monsters: false, table: false, mode: "hero", hero: 0, attack: 1,
+            level: 0, blow: 34, boss: false };
+let D, PC, PCT, V, VT;
+
+const dark = () => document.documentElement.dataset.theme === "dark";
+const points = v => Math.floor(v * 4096 / 255);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function ramp(x) {
+  const r = dark() ? RAMP.slice().reverse() : RAMP;
+  const p = Math.max(0, Math.min(1, x)) * (r.length - 1), i = Math.min(r.length - 2, Math.floor(p)), f = p - i;
+  const a = [1, 3, 5].map(k => parseInt(r[i].slice(k, k + 2), 16)), b = [1, 3, 5].map(k => parseInt(r[i + 1].slice(k, k + 2), 16));
+  return `rgb(${a.map((c, k) => Math.round(c + (b[k] - c) * f)).join(",")})`;
+}
+
+// ---------------------------------------------------------------- rows
+const isMonster = (t, v) => t === 0 && v.roles.length === 1 && v.roles[0] === "monster";
+const pcOf = v => (v.pc && PCT.get(v.pc[0])) ? PCT.get(v.pc[0]).variants[v.pc[1]] : null;
+function byLevel(sets) {                       // level -> [set numbers]
+  const m = new Map();
+  for (const s of sets) {
+    const [l, n] = s.match(/(\d+)\/(\d+)$/).slice(1).map(Number);
+    if (!m.has(l)) m.set(l, []);
+    m.get(l).push(n);
+  }
+  return m;
+}
+function where(sets, all = sets) {             // "levels 0, 7/3, 10/3": a set number only where a level is split
+  const mine = byLevel(sets), every = byLevel(all);
+  if (mine.size > 8) return `${sets.length} sets`;
+  const parts = [...mine.keys()].sort((a, b) => a - b)
+    .map(l => mine.get(l).length === every.get(l).length ? `${l}` : `${l}/${mine.get(l).join("+")}`);
+  return (parts.length === 1 && !parts[0].includes("/") ? "level " : "levels ") + parts.join(", ");
+}
+function siblings(t, v) {                      // every set tag of this type's rows of the same kind
+  return VT.get(t).variants.filter(x => isMonster(t, x) === isMonster(t, v)).flatMap(x => x.sets);
+}
+function label(t, ver = V) {
+  const o = (ver === V ? VT : new Map(ver.types.map(x => [x.type, x]))).get(t);
+  let n = o ? o.name : `type ${t}`;
+  if (/^type \d+$/.test(n)) {
+    const n64 = D.versions.find(v => v.id === "n64"), x = n64 && n64.types.find(y => y.type === t);
+    if (x && !/^type \d+$/.test(x.name)) n += ` (N64: ${x.name})`;
+  }
+  return n;
+}
+function rows() {
+  const out = [];
+  for (const o of VT.values()) {
+    const plain = o.variants.filter(v => !isMonster(o.type, v));
+    for (const v of o.variants) {
+      const monster = isMonster(o.type, v);
+      if (monster && !S.monsters) continue;
+      let name = label(o.type), sub = plain.length > 1 && !monster ? where(v.sets, siblings(o.type, v)) : "";
+      if (monster) { name = "Play Monster row"; sub = `as ${v.plays_as.map(u => label(u)).join(", ") || "?"}, ${where(v.sets, siblings(o.type, v))}`; }
+      out.push({ t: o.type, v, name, sub, monster, pc: pcOf(v) });
+    }
+  }
+  return out;
+}
+const compare = () => S.marks && V.id !== "pc";
+const dmgDiffers = (r, i) => compare() && r.pc && i < r.pc.dmg.length && r.pc.dmg[i] !== r.v.dmg[i]
+                             && !(V.id === "n64" && N64_SWITCHES.includes(i));
+const lifeDiffers = (r, k) => compare() && r.pc && r.pc.life[k] !== r.v.life[k];
+
+// ---------------------------------------------------------------- tooltip
+const tip = $("tip");
+function showTip(ev, html) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + w > innerWidth - 8) x = ev.clientX - w - 14;
+  if (y + h > innerHeight - 8) y = ev.clientY - h - 14;
+  tip.style.left = x + "px"; tip.style.top = y + "px";
+}
+const hideTip = () => { tip.style.display = "none"; };
+
+// ---------------------------------------------------------------- 1. life
+function drawLife() {
+  const halve = S.easy && V.rules.easy_block_half;
+  const note = (r, k) => lifeDiffers(r, k) ? ` <span class="pcv">PC ${r.pc.life[k]}</span>` : "";
+  const c = (r, k) => lifeDiffers(r, k) ? "diff" : "";
+  let h = `<table><thead><tr><th>Type</th><th>Life</th><th class="num">Points</th><th>Block chance</th>
+    <th class="num">Burn</th><th class="num">Splash</th><th>Where</th></tr></thead><tbody>`;
+  for (const r of rows()) {
+    const [life, , burn, , splash, block0] = r.v.life, block = halve ? block0 >> 1 : block0;
+    h += `<tr><td>${r.t} <b>${esc(r.name)}</b>${r.sub ? ` <span class="u">${esc(r.sub)}</span>` : ""}</td>
+      <td class="${c(r, 0)}"><span class="bar"><i style="width:${life / 2.55}%"></i></span>${life}${note(r, 0)}</td>
+      <td class="num">${points(life).toLocaleString("en")}</td>
+      <td class="${c(r, 5)}"><span class="bar"><i style="width:${Math.min(100, block / 2.56)}%"></i></span>${block}
+        <span class="u">${Math.round(block / 2.56)} %${halve ? `, Easy: ${block0} halved` : ""}</span>${note(r, 5)}</td>
+      <td class="num ${c(r, 2)}">${burn}${note(r, 2)}</td><td class="num ${c(r, 4)}">${splash}${note(r, 4)}</td>
+      <td class="u" title="${esc(r.v.sets.join(" "))}">${esc(where(r.v.sets, siblings(r.t, r.v)))}</td></tr>`;
+  }
+  $("life").innerHTML = h + "</tbody></table>";
+}
+
+// ---------------------------------------------------------------- 2. damage heatmap
+function meaning(r, i) {
+  const g = D.attacks[i].group, hero = r.t <= 1 && !r.monster;
+  if (i === 23) return "how far its hits push (stagger), not an attack";
+  if (i === 52) return "N64 switch: 0 = the CUT vial does not cut it";
+  if (V.id === "n64" && (i === 26 || i === 29)) return `N64 switch: 0 = ${i === 26 ? "the repellent (REP)" : "napalm"} does not work on it`;
+  if (hero) {
+    if (g === "object") return "damage the hero takes from it (no attacker)";
+    if (g === "enemy") return "boss levels: damage the hero takes from that blow (the hero's own byte is used there)";
+    return "damage the hero deals with it";
+  }
+  if (g === "enemy") return "damage its blow deals";
+  if (g === "object") return "damage it takes from it (no attacker)";
+  return "percent it takes of the hero's value (100 = normal, 0 = immune)";
+}
+function columns(n) {
+  const xs = []; let x = 210, prev = null;
+  for (let i = 0; i < n; i++) {
+    const g = D.attacks[i].group;
+    if (prev !== null && g !== prev) x += 8;
+    xs.push(x); x += 14; prev = g;
+  }
+  return { xs, W: x + 4 };
+}
+function drawHeat() {
+  const R = rows(), n = Math.max(...R.map(r => r.v.dmg.length)), { xs, W } = columns(n);
+  const HEAD = 44, RH = 16, H = HEAD + R.length * RH + 4;
+  const box = $("heat"); box.innerHTML = "";
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+    "aria-label": `Damage records of ${V.label}: ${R.length} rows, ${n} bytes each` }, box);
+  svg.style.maxWidth = W + "px"; svg.style.minWidth = "760px";
+  let start = 0;
+  for (let i = 1; i <= n; i++) {
+    if (i < n && D.attacks[i].group === D.attacks[start].group) continue;
+    const g = D.attacks[start].group, x0 = xs[start], x1 = xs[i - 1] + 12;
+    if (GROUP_LABEL[g]) {
+      el("text", { x: (x0 + x1) / 2, y: 12, "text-anchor": "middle", class: "gh" }, svg).textContent = GROUP_LABEL[g];
+      el("line", { x1: x0, x2: x1, y1: 18, y2: 18, stroke: "var(--axis)" }, svg);
+    }
+    start = i;
+  }
+  for (let i = 0; i < n; i++) el("text", { x: xs[i] + 6, y: HEAD - 6, "text-anchor": "middle", class: "cn" }, svg).textContent = i;
+  R.forEach((r, k) => {
+    const y = HEAD + k * RH, text = `${r.t} ${r.name}` + (r.sub ? " · " + r.sub : "");
+    el("text", { x: 200, y: y + 11, "text-anchor": "end", class: "lab" }, svg).textContent =
+      text.length > 34 ? text.slice(0, 33) + "…" : text;
+    r.v.dmg.forEach((val, i) => {
+      el("rect", { x: xs[i], y, width: 12, height: 14, rx: 2, fill: val ? ramp(val / 255) : "var(--none)" }, svg);
+      if (dmgDiffers(r, i)) el("rect", { x: xs[i] + 1, y: y + 1, width: 10, height: 12, rx: 1.5, fill: "none",
+                                         stroke: "var(--s2)", "stroke-width": 2 }, svg);
+    });
+  });
+  svg.addEventListener("mousemove", ev => {
+    const b = svg.getBoundingClientRect(), s = W / b.width;
+    const px = (ev.clientX - b.left) * s, py = (ev.clientY - b.top) * s;
+    const k = Math.floor((py - HEAD) / RH), i = xs.findIndex(x0 => px >= x0 - 1 && px < x0 + 13);
+    if (k < 0 || k >= R.length || i < 0 || i >= R[k].v.dmg.length) return hideTip();
+    const r = R[k], val = r.v.dmg[i];
+    const pc = r.pc && i < r.pc.dmg.length ? r.pc.dmg[i] : null;
+    showTip(ev, `<div class="head">${esc(r.name)} · byte ${i}<br>sets: ${esc(r.v.sets.length > 12 ? r.v.sets.length + " sets" : r.v.sets.join(" "))}</div>
+      <b>${esc(D.attacks[i].name)}</b><div>${esc(meaning(r, i))}</div>
+      <div>${V.label}: <b>${val}</b>${V.id !== "pc" && pc !== null ? ` · PC: ${pc}${pc !== val ? " (differs)" : ""}` : ""}</div>`);
+  });
+  svg.addEventListener("mouseleave", hideTip);
+  // table view
+  let h = `<table><thead><tr><th>Row</th>${Array.from({ length: n }, (_, i) => `<th class="num" title="${esc(D.attacks[i].name)}">${i}</th>`).join("")}</tr></thead><tbody>`;
+  for (const r of R) h += `<tr><td>${esc(r.name)}${r.sub ? ` <span class="u">${esc(r.sub)}</span>` : ""}</td>` +
+    r.v.dmg.map((x, i) => `<td class="num ${dmgDiffers(r, i) ? "diff" : ""}" title="${esc(D.attacks[i].name)}${dmgDiffers(r, i) ? `; PC ${r.pc.dmg[i]}` : ""}">${x}</td>`).join("") + "</tr>";
+  $("heatTable").innerHTML = h + "</tbody></table>";
+  const g = (dark() ? RAMP.slice().reverse() : RAMP).join(",");
+  $("legend2").innerHTML = `<li>1 <span class="ramp" style="background:linear-gradient(90deg,${g})"></span> 255</li>
+    <li><span class="zero"></span> 0</li>` + (compare() ? `<li><span class="ring"></span> differs from the PC</li>` : "");
+}
+
+// ---------------------------------------------------------------- 3. hits to kill
+function heroes() {
+  const out = [];
+  for (const t of [0, 1]) {
+    const o = VT.get(t);
+    if (!o) continue;
+    const own = o.variants.filter(v => v.roles.includes(t === 0 ? "ignatius" : "nadia"));
+    own.forEach(v => out.push({ t, v, label: label(t) + (own.length > 1 ? ` (${where(v.sets, siblings(t, v))})` : "") }));
+  }
+  return out;
+}
+function heroHit(hd, vd, a, level, double) {
+  let d = hd[a];
+  if (a >= 1 && a <= 23 && level) d = Math.floor(d * D.upgrade[level] / 100);
+  d = points(Math.floor(d * vd[a] / 100));
+  return double ? d * 2 : d;
+}
+function outcome(ver, hero, victim) {           // {dmg, life} for one pair in one version
+  if (!hero || !victim) return null;
+  if (S.mode === "hero")
+    return { dmg: heroHit(hero.dmg, victim.dmg, S.attack, S.level, S.easy && (!S.boss || ver.rules.easy_boss)),
+             life: points(victim.life[0]) };
+  let dmg = points((S.boss ? hero.dmg : victim.dmg)[S.blow]);
+  if (S.easy && ver.rules.easy_hero_half) dmg = Math.floor(dmg / 2);
+  return { dmg, life: points(hero.life[0]) };
+}
+const hitsOf = o => o && o.dmg > 0 ? Math.ceil(o.life / o.dmg) : null;
+function fillHitControls() {
+  const H = heroes();
+  if (S.hero >= H.length) S.hero = 0;
+  $("hero").innerHTML = H.map((h, i) => `<option value="${i}">${esc(h.label)}</option>`).join("");
+  $("hero").value = S.hero;
+  const hv = H[S.hero] ? H[S.hero].v : null;
+  $("attack").innerHTML = D.hero_attacks.map(a => `<option value="${a}">${a} · ${esc(D.attacks[a].name)}${hv ? ` (${hv.dmg[a]})` : ""}</option>`).join("");
+  $("attack").value = S.attack;
+  $("blow").innerHTML = [34, 35, 36, 37, 38].map(a => `<option value="${a}">${a} · ${esc(D.attacks[a].name)}</option>`).join("");
+  $("blow").value = S.blow;
+  $("heroCtl").hidden = S.mode !== "hero"; $("enemyCtl").hidden = S.mode === "hero";
+}
+function drawHits() {
+  fillHitControls();
+  const H = heroes(), hero = H[S.hero];
+  const box = $("hits"); box.innerHTML = "";
+  if (!hero) { box.textContent = "No hero record in this version."; return; }
+  const pcHero = pcOf(hero.v), victims = rows().filter(r => r.t > 1 && !r.monster);
+  const items = victims.map(r => {
+    const o = outcome(V, hero.v, r.v), p = V.id !== "pc" ? outcome(PC, pcHero, r.pc) : null;
+    return { r, o, p, hits: hitsOf(o), pcHits: hitsOf(p) };
+  });
+  $("hitsSub").innerHTML = S.mode === "hero"
+    ? `How much of each creature's life one hit takes (bar) and how many such hits kill it, for ${esc(hero.label)}'s
+       attack ${S.attack} (${esc(D.attacks[S.attack].name)}; the hero's byte: ${hero.v.dmg[S.attack]}). Weapon levels
+       raise attacks 1–23 only. Easy doubles the damage${S.boss && !V.rules.easy_boss ? ", but not in a boss level" : ""}.`
+    : `How much of ${esc(hero.label)}'s life one blow takes and how many blows kill the hero. ${S.boss
+       ? "In a boss level the game uses the hero's own byte instead of the attacker's, so every creature hits equally hard."
+       : "Snake, Yeti, Jose and the Boss fight in boss levels: tick the box for their real damage."}`;
+  const LW = 210, BW = 520, RH = 22, TOP = 22, W = LW + BW + 170, Hh = TOP + items.length * RH + 6;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${Hh}`, role: "img", "aria-label": "Hits to kill per creature" }, box);
+  svg.style.maxWidth = W + "px"; svg.style.minWidth = "700px";
+  for (const t of [0, 25, 50, 75, 100]) {
+    const x = LW + BW * t / 100;
+    el("line", { x1: x, x2: x, y1: TOP - 4, y2: Hh - 4, stroke: t ? "var(--grid)" : "var(--axis)" }, svg);
+    el("text", { x, y: TOP - 8, "text-anchor": "middle" }, svg).textContent = t + (t === 100 ? " % of life" : "");
+  }
+  items.forEach((it, k) => {
+    const y = TOP + k * RH + 4, share = it.o.dmg / it.o.life, w = Math.min(1, share) * BW;
+    const text = `${it.r.t} ${it.r.name}` + (it.r.sub ? " · " + it.r.sub : "");
+    el("text", { x: LW - 8, y: y + 11, "text-anchor": "end", class: "lab" }, svg).textContent = text.length > 34 ? text.slice(0, 33) + "…" : text;
+    if (w > 0) {
+      const r = Math.min(4, w), h = 14;
+      el("path", { d: `M${LW},${y}h${w - r}a${r},${r} 0 0 1 ${r},${r}v${h - 2 * r}a${r},${r} 0 0 1 ${-r},${r}h${r - w}z`, fill: "var(--s1)" }, svg);
+    }
+    const diff = it.p && it.pcHits !== it.hits;
+    if (diff) {
+      const px = LW + Math.min(1, it.p.dmg / it.p.life) * BW;
+      el("line", { x1: px, x2: px, y1: y - 3, y2: y + 17, stroke: "var(--surface)", "stroke-width": 6 }, svg);
+      el("line", { x1: px, x2: px, y1: y - 3, y2: y + 17, stroke: "var(--ink)", "stroke-width": 2 }, svg);
+    }
+    const word = S.mode === "hero" ? "hit" : "blow";
+    const fmt = h => h === null ? (S.mode === "hero" ? "immune" : "harmless") : `${h} ${word}${h === 1 ? "" : "s"}`;
+    el("text", { x: LW + Math.max(w, diff ? Math.min(1, it.p.dmg / it.p.life) * BW : 0) + 8, y: y + 11, class: "val" }, svg)
+      .textContent = fmt(it.hits) + (diff ? `  (PC: ${fmt(it.pcHits)})` : "");
+    const hit = el("rect", { x: 0, y: y - 4, width: W, height: RH, fill: "transparent" }, svg);
+    hit.addEventListener("mousemove", ev => showTip(ev, `<div class="head">${esc(text)}</div>
+      ${it.o.dmg.toLocaleString("en")} points of ${it.o.life.toLocaleString("en")} (${(share * 100).toFixed(1)} %): <b>${fmt(it.hits)}</b>
+      ${it.p ? `<div>PC: ${it.p.dmg.toLocaleString("en")} of ${it.p.life.toLocaleString("en")}: ${fmt(it.pcHits)}</div>` : ""}`));
+    hit.addEventListener("mouseleave", hideTip);
+  });
+  let h = `<table><thead><tr><th>Creature</th><th class="num">Damage (points)</th><th class="num">Life (points)</th>
+    <th class="num">${S.mode === "hero" ? "Hits" : "Blows"}</th>${V.id !== "pc" ? `<th class="num">PC</th>` : ""}</tr></thead><tbody>`;
+  for (const it of items) h += `<tr><td>${esc(it.r.name)}${it.r.sub ? ` <span class="u">${esc(it.r.sub)}</span>` : ""}</td>
+    <td class="num">${it.o.dmg}</td><td class="num">${it.o.life}</td><td class="num">${it.hits ?? "–"}</td>
+    ${V.id !== "pc" ? `<td class="num ${it.p && it.pcHits !== it.hits ? "diff" : ""}">${it.p ? it.pcHits ?? "–" : ""}</td>` : ""}</tr>`;
+  $("hitsTable").innerHTML = h + "</tbody></table>";
+}
+
+// ---------------------------------------------------------------- 4. differences
+function drawDiffs() {
+  if (V.id === "pc") { $("diffs").innerHTML = `<p class="sub">The PC is the reference: pick another version.</p>`; return; }
+  const items = [];
+  for (const o of VT.values()) for (const v of o.variants) {
+    const p = pcOf(v);
+    if (isMonster(o.type, v)) {
+      const mine = v.plays_as.map(u => label(u)), theirs = p ? p.plays_as.map(u => label(u, PC)) : [];
+      if (mine.join() !== theirs.join())
+        items.push(`<li><b>Play Monster</b> <span class="u">${esc(v.sets.join(" "))}</span>: plays as <b>${esc(mine.join(", "))}</b>; PC: ${esc(theirs.join(", "))}</li>`);
+      continue;
+    }
+    if (!p) { items.push(`<li><b>${esc(label(o.type))}</b> (type ${o.type}): not in the PC data</li>`); continue; }
+    const parts = [];
+    D.life_fields.forEach((f, k) => { if (v.life[k] !== p.life[k]) parts.push(`${esc(f.name)}: PC ${p.life[k]} → <b>${v.life[k]}</b>`); });
+    v.dmg.forEach((x, i) => {
+      if (i < p.dmg.length && x !== p.dmg[i] && !(V.id === "n64" && N64_SWITCHES.includes(i)))
+        parts.push(`byte ${i} (${esc(D.attacks[i].name)}): PC ${p.dmg[i]} → <b>${x}</b>`);
+    });
+    if (parts.length || v.note)
+      items.push(`<li><b>${esc(label(o.type))}</b> (type ${o.type}) <span class="u">${esc(where(v.sets, siblings(o.type, v)))}</span>${v.note ? ` <span class="u">(${esc(v.note)})</span>` : ""}
+        <ul>${parts.map(x => `<li>${x}</li>`).join("") || "<li>same numbers</li>"}</ul></li>`);
+  }
+  if (V.id === "n64") {
+    const list = (i, val) => [...VT.values()].filter(o => o.type > 1 && o.variants[0].dmg[i] === val).map(o => label(o.type)).join(", ") || "none";
+    items.push(`<li><b>Switch bytes</b> (all creature types)<ul>
+      <li>26, the repellent (REP) works: 0 for ${esc(list(26, 0))}</li>
+      <li>27, the freeze works (also the FRZ damage): 0 for ${esc(list(27, 0))}</li>
+      <li>29, napalm works: 0 for ${esc(list(29, 0))}; 255 for ${esc(list(29, 255))}</li>
+      <li>52, the CUT vial works: 0 for ${esc(list(52, 0))}</li></ul></li>`);
+  }
+  $("diffs").innerHTML = items.length ? `<ul class="dl">${items.join("")}</ul>` : `<p>Same numbers as the PC in every level set.</p>`;
+}
+
+// ---------------------------------------------------------------- wiring
+function drawAll() {
+  V = D.versions.find(v => v.id === S.ver) || D.versions[0];
+  VT = new Map(V.types.map(t => [t.type, t]));
+  drawLife(); drawHeat(); drawHits(); drawDiffs();
+  $("heat").hidden = S.table; $("heatTable").hidden = !S.table;
+  $("hits").hidden = S.table; $("hitsTable").hidden = !S.table;
+}
+async function main() {
+  try {
+    const r = await fetch("/data/combat/combat.json");
+    if (!r.ok) throw new Error(r.status);
+    D = await r.json();
+  } catch (e) {
+    $("status").outerHTML = `<p class="warn">No export found (<code>work/viewers/combat/combat.json</code>). Run, from the
+      project root: <code>.venv\\Scripts\\python.exe -I tools\\engine\\combat.py export</code>, then reload.</p>`;
+    return;
+  }
+  PC = D.versions.find(v => v.id === "pc");
+  if (!PC) { $("status").textContent = "The export has no PC data, which every comparison needs."; return; }
+  PCT = new Map(PC.types.map(t => [t.type, t]));
+  $("ver").innerHTML = D.versions.map(v => `<option value="${v.id}">${esc(v.label)}</option>`).join("");
+  $("status").textContent = `${D.versions.length} versions loaded: ${D.versions.map(v => v.label).join(", ")}.`;
+  $("content").hidden = false;
+  $("ver").onchange = e => { S.ver = e.target.value; S.hero = 0; drawAll(); };
+  $("diff").onchange = e => { S.easy = e.target.value === "easy"; drawAll(); };
+  $("marks").onchange = e => { S.marks = e.target.checked; drawAll(); };
+  $("monsters").onchange = e => { S.monsters = e.target.checked; drawAll(); };
+  $("hero").onchange = e => { S.hero = +e.target.value; drawHits(); };
+  $("attack").onchange = e => { S.attack = +e.target.value; drawHits(); };
+  $("level").onchange = e => { S.level = +e.target.value; drawHits(); };
+  $("blow").onchange = e => { S.blow = +e.target.value; drawHits(); };
+  $("boss").onchange = e => { S.boss = e.target.checked; drawHits(); };
+  for (const m of document.querySelectorAll("input[name=mode]")) m.onchange = e => { S.mode = e.target.value; drawHits(); };
+  $("tableBtn").onclick = e => { S.table = !S.table; e.target.setAttribute("aria-pressed", S.table); drawAll(); };
+  $("themeBtn").onclick = () => {
+    const d = document.documentElement;
+    d.dataset.theme = d.dataset.theme === "dark" ? "light" : "dark";
+    drawAll();
+  };
+  drawAll();
+}
+main();
+</script>
+</body>
+</html>

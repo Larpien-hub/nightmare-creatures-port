@@ -1,0 +1,56 @@
+# Scenes of ps1_jpn_handsoff_01 between black gaps (tools/capture/timeline.py),
+# in seconds of capture time. loop = which pass of the attract loop; label = the
+# same name for the same scene in every version (see tools/viewers/captures.html).
+# Named by eye from the scene picture (timeline.py --sheet). The last scene is cut off by the end
+# of the recording, so it is left unnamed.
+scene	start	end	loop	label
+2	11.05	16.13	1	publisher
+4	16.43	24.09	1	kalisto
+6	27.71	51.13	1	prologue 1
+8	51.22	76.17	1	prologue 2
+10	76.22	105.19	1	prologue 3
+12	105.26	133.80	1	prologue 4
+14	137.70	163.66	1	prologue 5
+16	163.72	190.22	1	prologue 6
+18	190.28	211.16	1	prologue 7
+20	217.83	295.24	1	intro
+22	296.26	301.12	1	intro title
+24	305.45	310.40	1	intro caption
+26	312.67	318.96	1	title
+28	331.49	356.77	1	menu 1
+30	365.96	377.23	1	briefing 1
+32	378.46	447.97	1	demo 1
+34	459.00	484.27	1	menu 2
+36	493.63	505.55	1	briefing 2
+38	506.99	600.47	1	demo 2
+40	611.57	636.85	1	menu 3
+42	646.24	658.27	1	briefing 3
+44	659.08	719.99	1	demo 3
+46	731.07	756.34	1	menu 4
+48	765.25	777.35	1	briefing 4
+50	778.54	818.44	1	demo 4
+52	829.44	854.71	1	menu 5
+54	863.87	875.96	1	briefing 5
+56	876.84	923.19	1	demo 5
+58	934.11	959.38	1	menu 6
+60	968.32	979.37	1	briefing 6
+62	980.07	1084.56	1	demo 6
+64	1095.51	1120.78	1	menu 7
+66	1126.38	1134.05	2	kalisto
+68	1137.66	1161.10	2	prologue 1
+70	1161.17	1186.12	2	prologue 2
+72	1186.19	1215.16	2	prologue 3
+74	1215.21	1243.77	2	prologue 4
+76	1247.65	1273.61	2	prologue 5
+78	1273.67	1300.19	2	prologue 6
+80	1300.24	1321.11	2	prologue 7
+82	1327.80	1405.24	2	intro
+84	1406.21	1411.07	2	intro title
+86	1415.42	1420.35	2	intro caption
+88	1422.62	1428.92	2	title
+90	1441.44	1466.72	2	menu 1
+92	1475.91	1487.21	2	briefing 1
+94	1487.86	1557.38	2	demo 1
+96	1568.38	1593.65	2	menu 2
+98	1603.01	1614.93	2	briefing 2
+100	1616.37	1680.06		

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "viewers",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-I", "tools/viewers/serve.py", "8765"],
+      "port": 8765
+    }
+  ]
+}

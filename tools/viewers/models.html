@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Model viewer - Nightmare Creatures meshes</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; display:flex; flex-direction:column; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { font-size:17px; margin:0 0 4px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1200px; }
+  .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-top:8px; }
+  label { color:var(--dim); font-size:13px; }
+  select { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 6px; font:inherit; max-width:280px; }
+  #wrap { flex:1; position:relative; min-height:300px; }
+  canvas { width:100%; height:100%; display:block; cursor:grab; }
+  #stats { position:absolute; left:10px; bottom:8px; font:12px Consolas, monospace; color:var(--acc); background:#0008; padding:4px 8px; border-radius:4px; white-space:pre; }
+  #err { color:#e07a6a; padding:10px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Meshes of a level (<code>MY_ATM</code> records from <code>.004</code>)</h1>
+  <div class="note">
+    Every mesh is shown <b>in its own local space</b>, one by one or side by side ("all parts"). <b>Animated level
+    objects</b> (doors, gates, chains …, marked in the owner list) are <b>assembled and played</b> instead: their
+    scene tree posed with their animation and the game's easing, oriented by the object's stored angles;
+    static placed objects are assembled too. The object's events are listed below the view. Characters are
+    still shown part by part here.
+    Drag to rotate, scroll to zoom, right-drag (or Shift-drag) to pan.
+    Meshes have <b>textured</b> faces and <b>flat-coloured</b> faces (no texture, one stored colour each).
+    The earlier "wrapped texture coordinates" were a bug in our reader (every quad's 4th texture corner was
+    read two bytes early); fixed 2026-12-01.
+    <b>N64</b>: the meshes were rebuilt for the N64 (<code>n64_models.py</code>): texture coordinates in the
+    vertices, 64&times;64 texture tiles and the N64's own palettes, exactly as the cartridge draws them; the
+    hero's cross-part faces are left out, as for the other versions.
+  </div>
+  <div class="controls">
+    <label>Version <select id="version"></select></label>
+    <label>Level <select id="level"></select></label>
+    <label>Owner <select id="owner"></select></label>
+    <label>Mesh <select id="mesh"></select></label>
+  </div>
+  <div class="controls">
+    <label><input type="checkbox" id="wire"> wireframe</label>
+    <label><input type="checkbox" id="flat" checked> flat-coloured faces</label>
+    <label><input type="checkbox" id="markflat"> mark them (magenta)</label>
+    <label><input type="checkbox" id="cull"> hide back faces (as the PS1 does)</label>
+  </div>
+  <div class="controls">
+    <label><input type="checkbox" id="assemble" checked> assemble and play animated objects</label>
+    <button id="oplay">Pause</button>
+    <label>Time <input type="range" id="otime" min="0" max="1000" value="0"></label>
+  </div>
+</header>
+<div id="wrap"><canvas id="cv"></canvas><div id="stats"></div></div>
+<div id="err"></div>
+<script>
+const VERSIONS = { win_iso: "PC (Windows CD)", ps1_eur: "PS1 Europe", ps1_ger: "PS1 Germany", ps1_usa: "PS1 USA", ps1_jpn: "PS1 Japan", n64_usa: "N64 (USA)" };
+const $ = id => document.getElementById(id);
+const cv = $("cv"), gl = cv.getContext("webgl", { antialias: true });
+let level = null, texMeta = null, pageIdx = {}, glTex = {}, batches = [], lines = null, radius = 100;
+let cam = { yaw: 0.8, pitch: 0.45, dist: 400, tx: 0, ty: 0, tz: 0 };
+
+// ---------- tiny matrix helpers (column-major, as WebGL expects) ----------
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+  let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+const perspective = (fov, asp, n, f) => { const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+  o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; };
+function view() {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const ex = cam.tx + cam.dist * cp * sy, ey = cam.ty + cam.dist * sp, ez = cam.tz + cam.dist * cp * cy;
+  let fx = cam.tx - ex, fy = cam.ty - ey, fz = cam.tz - ez; const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+  let sx = fy * 0 - fz * 1, sy2 = fz * 0 - fx * 0, sz = fx * 1 - fy * 0; const sl = Math.hypot(sx, sy2, sz); sx /= sl; sy2 /= sl; sz /= sl;
+  const ux = sy2 * fz - sz * fy, uy = sz * fx - sx * fz, uz = sx * fy - sy2 * fx;
+  return new Float32Array([sx, ux, -fx, 0, sy2, uy, -fy, 0, sz, uz, -fz, 0,
+    -(sx * ex + sy2 * ey + sz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1]);
+}
+
+// ---------- shaders ----------
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER,
+  "attribute vec3 aPos; attribute vec2 aUv; attribute vec3 aCol; uniform mat4 uMvp; varying vec2 vUv; varying vec3 vCol;" +
+  "void main(){ vUv = aUv; vCol = aCol; gl_Position = uMvp * vec4(aPos, 1.0); }"));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER,
+  "precision mediump float; varying vec2 vUv; varying vec3 vCol; uniform sampler2D uTex; uniform vec4 uTint; uniform float uUseTex;" +
+  "void main(){ vec4 c = uUseTex > 0.5 ? texture2D(uTex, vUv) : vec4(1.0); if (c.a < 0.5) discard;" +
+  " gl_FragColor = vec4(c.rgb * vCol * uTint.rgb, uTint.a); }"));
+gl.linkProgram(prog);
+const loc = { pos: gl.getAttribLocation(prog, "aPos"), uv: gl.getAttribLocation(prog, "aUv"), col: gl.getAttribLocation(prog, "aCol"),
+  mvp: gl.getUniformLocation(prog, "uMvp"), tex: gl.getUniformLocation(prog, "uTex"), tint: gl.getUniformLocation(prog, "uTint"),
+  useTex: gl.getUniformLocation(prog, "uUseTex") };
+const STRIDE = 8;   // floats per vertex: x y z, u v, r g b
+
+// ---------- textures: page (4-bit colour numbers) + palette -> RGBA ----------
+async function pageIndices(k) {
+  if (pageIdx[k]) return pageIdx[k];
+  const im = new Image(); im.src = `/data/textures/${$("version").value}/${level.texture_dir}/${texMeta.page_files[k]}`; await im.decode();
+  const c = document.createElement("canvas"); c.width = 256; c.height = 256; const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+  const rgba = x.getImageData(0, 0, 256, 256).data, out = new Uint8Array(65536);
+  for (let i = 0; i < 65536; i++) out[i] = rgba[i * 4];
+  return (pageIdx[k] = out);
+}
+async function texture(page, pal) {
+  const key = page + "/" + pal;
+  if (glTex[key]) return glTex[key];
+  const idx = await pageIndices(page), colours = texMeta.palettes[pal].map(h => [1, 3, 5, 7].map(i => parseInt(h.substr(i, 2), 16)));
+  const data = new Uint8Array(65536 * 4);
+  for (let i = 0; i < 65536; i++) data.set(colours[idx[i] & 15], i * 4);
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  return (glTex[key] = t);
+}
+
+
+// ---------- animated level objects (doors, gates, chains ...): assemble the tree and play it ----------
+// The skeleton viewer's formulas (calc_perso_matrix, GetBSplineValY). Objects stand up with the same
+// display turn as characters (CONFIRMED: 45 of 45 doors, gates and signs upright with it, 14 without).
+function rotation(a40, a44, a48) {
+  const ang = v => ((((v + 2) >> 4) & 0xFFF) * 2 * Math.PI) / 4096;
+  const A = ang(a40), B = ang(a44), C = ang(a48);
+  const cA = Math.cos(A), sA = Math.sin(A), cB = Math.cos(B), sB = Math.sin(B), cC = Math.cos(C), sC = Math.sin(C);
+  return [[cC * cB, -sC, -cC * sB],
+          [sC * cB * cA - sB * sA, cC * cA, -(sC * sB * cA + cB * sA)],
+          [sC * cB * sA + sB * cA, cC * sA, cB * cA - sC * sB * sA]];
+}
+const m3 = (a, b) => a.map(row => [0, 1, 2].map(j => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
+const mv = (m, v) => [0, 1, 2].map(i => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]);
+const BASE = rotation(0, 0, -0x4000);
+const T12 = a => ((a >> 4) & 0xFFF) * 2 * Math.PI / 4096;
+const COS = a => Math.round(16384 * Math.cos(T12(a))), SIN = a => Math.round(16384 * Math.sin(T12(a)));
+function easing(f, b, c) {
+  const th = f * 32, k1 = 2 * c + 0x200 - 2 * b, h = 0x2000 - Math.trunc(COS(th) / 2);
+  if (th < 0x4000) return (h * k1 + SIN(th) * 2 * b + 0x2000) >> 14;
+  return ((h * k1 + (0x4000 - COS(th - 0x4000)) * (0x200 - 2 * c) + 0x2000) >> 14) + 2 * b;
+}
+const s16 = v => (v << 16) >> 16;
+function objAngles(anim, time) {
+  const times = anim.times, keys = anim.keys, n = keys.length;
+  if (n === 1 || time <= times[0]) return keys[0];
+  let i = 0; while (i < n - 2 && time > times[i + 1]) i++;
+  const span = Math.max(times[i + 1] - times[i], 1), f = Math.min(Math.max(Math.trunc((time - times[i]) * 1024 / span), 0), 1024);
+  const e = anim.ease || [], y = e.length >= 2 * i + 2 ? easing(f, e[2 * i], e[2 * i + 1]) : f;
+  return keys[i].map((a, c) => a.map((v, j) => v + ((s16(keys[i + 1][c][j] - v) * y) >> 10)));
+}
+// object events (docs/formats/events.md)
+const OBJ_EVENTS = { 1: "sound at the object", 2: "sound", 11: "flag on (hurts?)", 12: "flag off", 14: "active part",
+  27: "burst + camera shake", 31: "block sector for the hero", 33: "remember sector", 55: "mode 3", 57: "mode 1",
+  58: "mode 2", 70: "trigger sector", 80: "dust", 81: "flag", 82: "flag", 87: "burst", 89: "stop, hold the pose",
+  34: "door sector (read by nothing on PC)", 0: "(read by nothing)", 10: "(read by nothing)", 29: "(read by nothing)",
+  30: "(read by nothing)", 41: "(read by nothing)" };
+let obj = null, objT = 0, objPlaying = true, objLast = performance.now();
+const objectOf = owner => level && level.objects ? level.objects.find(o => o.label === owner) || null : null;
+function objWorld(time) {
+  // the object's stored angles orient its root (set_obj_disp); the root's own animated channel
+  // (mostly 0, small sways on chains) turns within that frame; static roots add nothing
+  const ang = obj.anim ? objAngles(obj.anim, time) : null, world = [];
+  const P = obj.angles ? rotation(obj.angles[0], obj.angles[1], obj.angles[2]) : BASE;
+  for (const n of obj.nodes) {
+    const a = ang && n.channel >= 0 && ang[n.channel] ? ang[n.channel] : (n.parent < 0 ? [0, 0, 0] : n.rest);
+    const R = rotation(Math.round(a[0]), Math.round(a[1]), Math.round(a[2]));
+    if (n.parent < 0) world.push({ R: m3(P, R), T: mv(P, n.offset) });
+    else { const p = world[n.parent], o = mv(p.R, n.offset); world.push({ R: m3(p.R, R), T: [o[0] + p.T[0], o[1] + p.T[1], o[2] + p.T[2]] }); }
+  }
+  return world;
+}
+async function prepareObject() {
+  for (const n of obj.nodes) if (n.mesh >= 0) for (const t of level.meshes[n.mesh].tris) if (t[3] >= 0 && t[4] >= 0) await texture(t[3], t[4]);
+  objT = 0;
+  const w = objWorld(0); let r = 1;
+  obj.nodes.forEach((n, i) => { if (n.mesh >= 0) for (const v of level.meshes[n.mesh].vertices) {
+    const p = mv(w[i].R, v); r = Math.max(r, Math.hypot(p[0] + w[i].T[0], p[1] + w[i].T[1], p[2] + w[i].T[2])); } });
+  radius = r; cam.dist = radius * 2.6; cam.tx = cam.ty = cam.tz = 0;
+}
+function poseObject() {
+  const w = objWorld(objT), groups = new Map(), edges = [], showFlat = $("flat").checked, markFlat = $("markflat").checked;
+  obj.nodes.forEach((n, i) => {
+    if (n.mesh < 0) return;
+    const m = level.meshes[n.mesh];
+    const pts = m.vertices.map(v => { const p = mv(w[i].R, v); return [p[0] + w[i].T[0], -(p[1] + w[i].T[1]), p[2] + w[i].T[2]]; });
+    const P = vi => pts[vi] || [0, 0, 0];
+    for (const t of m.tris) {
+      const [a, b, c, page, pal, u0, v0, u1, v1, u2, v2] = t, us = [u0, u1, u2], vs = [v0, v1, v2];
+      const key = page < 0 || pal < 0 ? "none" : page + "/" + pal;
+      if (!groups.has(key)) groups.set(key, { page, pal, data: [] });
+      const g = groups.get(key);
+      [a, b, c].forEach((vi, k) => g.data.push(...P(vi), (us[k] + 0.5) / 256, (vs[k] + 0.5) / 256, 1, 1, 1));
+      edges.push(...P(a), ...P(b), ...P(b), ...P(c), ...P(c), ...P(a));
+    }
+    if (showFlat) for (const t of m.flats || []) {
+      const [a, b, c, r, gg, bb] = t;
+      if (!groups.has("flat")) groups.set("flat", { page: -1, pal: -1, flat: true, data: [] });
+      const g = groups.get("flat"), col = markFlat ? [1, 0.2, 0.9] : [r / 255, gg / 255, bb / 255];
+      [a, b, c].forEach(vi => g.data.push(...P(vi), 0, 0, ...col));
+    }
+  });
+  for (const b of batches) gl.deleteBuffer(b.buf);
+  if (lines) gl.deleteBuffer(lines);
+  batches = [];
+  for (const g of groups.values()) {
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.data), gl.DYNAMIC_DRAW);
+    batches.push({ buf, n: g.data.length / STRIDE, tex: g.page >= 0 && g.pal >= 0 ? glTex[g.page + "/" + g.pal] || null : null, flat: !!g.flat });
+  }
+  lines = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lines); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(edges), gl.DYNAMIC_DRAW);
+  lines.n = edges.length / 3;
+  const a = obj.anim || { name: "(static)", keys: [], channels: 0, times: [0], events: [] }, end = a.times[a.times.length - 1] || 1;
+  $("stats").textContent = `${obj.label}: ${obj.anim ? `animation ${a.name || "?"} (${a.keys.length} keys, ${a.channels} channels), ` +
+    `time ${Math.round(objT)} / ${end}` : "static object, assembled at rest"}; ${obj.nodes.length} nodes, ` +
+    `${obj.nodes.filter(n => n.mesh >= 0).length} with a mesh` + (obj.pos ? `; placed at ${obj.pos.join(", ")}, facing ${obj.angles[2]}` : "") +
+    (a.events.length ? "\nevents (> = passed in this loop):\n" + a.events.slice().sort((x, y) => x[1] - y[1]).slice(0, 12).map(e =>
+      `${e[1] <= objT ? ">" : " "} ${String(e[1]).padStart(5)}  ${OBJ_EVENTS[e[0]] || "type " + e[0]} [${e[0]}] ${e[2]}`).join("\n") : "");
+  draw();
+}
+function objTick(now) {
+  const dt = now - objLast; objLast = now;
+  if (obj && obj.anim && objPlaying) {
+    const end = obj.anim.times[obj.anim.times.length - 1] || 1;
+    objT = (objT + dt * 0.06 * 60 / 1000 * 25) % end;
+    $("otime").value = Math.round(objT / end * 1000);
+    poseObject();
+  }
+  requestAnimationFrame(objTick);
+}
+
+// ---------- build draw batches for the selected meshes ----------
+async function build() {
+  const sel = $("mesh").value, owner = $("owner").value;
+  obj = sel === "all" && $("assemble").checked ? objectOf(owner) : null;
+  if (obj) { await prepareObject(); poseObject(); return; }
+  const list = sel === "all" ? level.meshes.filter(m => m.owner === owner) : [level.meshes[+sel]];
+  // lay several meshes out side by side on a grid
+  const cols = Math.ceil(Math.sqrt(list.length)), sizes = list.map(m => {
+    let r = 1; for (const v of m.vertices) r = Math.max(r, Math.hypot(v[0], v[1], v[2])); return r; });
+  const cell = 2.2 * Math.max(...sizes);
+  const groups = new Map(), edges = [], st = { v: 0, t: 0, f: 0, wrapped: 0, semi: 0, combos: new Set() };
+  const showFlat = $("flat").checked, markFlat = $("markflat").checked;
+  list.forEach((m, i) => {
+    const ox = list.length > 1 ? ((i % cols) - (cols - 1) / 2) * cell : 0, oz = list.length > 1 ? (Math.floor(i / cols) - (cols - 1) / 2) * cell : 0;
+    const P = v => [v[0] + ox, -v[1], v[2] + oz];                      // PS1 y points down: flip it
+    const edge = (x, y) => edges.push(...P(m.vertices[x] || [0, 0, 0]), ...P(m.vertices[y] || [0, 0, 0]));
+    st.v += m.vertices.length;
+    for (const t of m.tris) {
+      const [a, b, c, page, pal, u0, v0, u1, v1, u2, v2, flags] = t;
+      st.t++; if (flags & 2) st.wrapped++; if (flags & 1) st.semi++;
+      const us = [u0, u1, u2], vs = [v0, v1, v2];
+      const key = page < 0 || pal < 0 ? "none" : page + "/" + pal;
+      if (!groups.has(key)) groups.set(key, { page, pal, data: [] });
+      const g = groups.get(key);
+      [a, b, c].forEach((vi, k) => { const p = P(m.vertices[vi] || [0, 0, 0]); g.data.push(p[0], p[1], p[2], (us[k] + 0.5) / 256, (vs[k] + 0.5) / 256, 1, 1, 1); });
+      edge(a, b); edge(b, c); edge(c, a);
+      if (page >= 0 && pal >= 0) st.combos.add(page + "/" + pal);
+    }
+    if (!showFlat) return;
+    for (const t of m.flats || []) {            // flat-coloured faces: corners, r g b, flags
+      const [a, b, c, r, gg, bb, flags] = t;
+      st.f++; if (flags & 1) st.semi++;
+      if (!groups.has("flat")) groups.set("flat", { page: -1, pal: -1, flat: true, data: [] });
+      const g = groups.get("flat"), col = markFlat ? [1, 0.2, 0.9] : [r / 255, gg / 255, bb / 255];
+      [a, b, c].forEach(vi => { const p = P(m.vertices[vi] || [0, 0, 0]); g.data.push(p[0], p[1], p[2], 0, 0, ...col); });
+      edge(a, b); edge(b, c); edge(c, a);
+    }
+  });
+  batches = [];
+  for (const g of groups.values()) {
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.data), gl.STATIC_DRAW);
+    const tex = (g.page >= 0 && g.pal >= 0) ? await texture(g.page, g.pal) : null;
+    batches.push({ buf, n: g.data.length / STRIDE, tex, flat: !!g.flat });
+  }
+  lines = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lines); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(edges), gl.STATIC_DRAW);
+  lines.n = edges.length / 3;
+  radius = list.length > 1 ? cell * cols * 0.6 : Math.max(...sizes);
+  cam.dist = radius * 2.6; cam.tx = cam.ty = cam.tz = 0;
+  $("stats").textContent = `${list.length} mesh(es): ${st.v} vertices, ${st.t} textured + ${st.f} flat-coloured triangles ` +
+    `(${st.semi} semi-transparent, ${st.wrapped} spanning > 200 texels), ${st.combos.size} page/palette pairs`;
+  draw();
+}
+
+// ---------- draw ----------
+function draw() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(0.09, 0.09, 0.11, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.useProgram(prog);
+  if ($("cull").checked) { gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); } else gl.disable(gl.CULL_FACE);
+  const mvp = mul(perspective(0.8, w / Math.max(h, 1), radius * 0.01, radius * 40), view());
+  gl.uniformMatrix4fv(loc.mvp, false, mvp); gl.uniform1i(loc.tex, 0);
+  for (const b of batches) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+    gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 4 * STRIDE, 0);
+    gl.enableVertexAttribArray(loc.uv); gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 4 * STRIDE, 12);
+    gl.enableVertexAttribArray(loc.col); gl.vertexAttribPointer(loc.col, 3, gl.FLOAT, false, 4 * STRIDE, 20);
+    if (b.tex) { gl.bindTexture(gl.TEXTURE_2D, b.tex); gl.uniform1f(loc.useTex, 1); gl.uniform4f(loc.tint, 1, 1, 1, 1); }
+    else { gl.uniform1f(loc.useTex, 0); b.flat ? gl.uniform4f(loc.tint, 1, 1, 1, 1) : gl.uniform4f(loc.tint, 0.5, 0.5, 0.5, 1); }
+    gl.drawArrays(gl.TRIANGLES, 0, b.n);
+  }
+  if ($("wire").checked && lines) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, lines); gl.disableVertexAttribArray(loc.uv); gl.disableVertexAttribArray(loc.col);
+    gl.vertexAttrib3f(loc.col, 1, 1, 1);
+    gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 12, 0);
+    gl.uniform1f(loc.useTex, 0); gl.uniform4f(loc.tint, 0.95, 0.8, 0.35, 1); gl.drawArrays(gl.LINES, 0, lines.n);
+  }
+}
+
+// ---------- mouse ----------
+let drag = null;
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; cv.style.cursor = "grabbing"; });
+window.addEventListener("mouseup", () => { drag = null; cv.style.cursor = "grab"; });
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { const s = cam.dist / 600; cam.tx -= dx * s * Math.cos(cam.yaw); cam.tz += dx * s * Math.sin(cam.yaw); cam.ty += dy * s; }
+  else { cam.yaw -= dx * 0.01; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy * 0.01)); }
+  draw();
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.001); draw(); }, { passive: false });
+window.addEventListener("resize", draw);
+
+// ---------- loading ----------
+async function loadLevel() {
+  const v = $("version").value, file = $("level").value;
+  level = await (await fetch(`/data/models/${v}/${file}`)).json();
+  texMeta = await (await fetch(`/data/textures/${v}/${level.texture_dir}/meta.json`)).json();
+  pageIdx = {}; for (const k in glTex) gl.deleteTexture(glTex[k]); glTex = {};
+  const owners = [...new Set(level.meshes.map(m => m.owner))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  $("owner").innerHTML = owners.map(o => { const ob = objectOf(o);
+    return `<option value="${o}">${o}${ob ? (ob.anim ? " - animated " + (ob.anim.name || "") : " - placed object") : ""}</option>`; }).join("");
+  await loadOwner();
+}
+async function loadOwner() {
+  const o = $("owner").value, ms = level.meshes.filter(m => m.owner === o);
+  const ob = objectOf(o);
+  $("mesh").innerHTML = `<option value="all">all ${ms.length} parts ${ob ? (ob.anim ? "assembled and animated" : "assembled") : "side by side"}</option>` +
+    ms.map(m => `<option value="${m.id}">mesh ${m.id} (${m.vertices.length} v, ${m.tris.length} t` +
+      `${(m.flats || []).length ? `, ${m.flats.length} flat` : ""})</option>`).join("");
+  await build();
+}
+async function loadVersion() {
+  const v = $("version").value;
+  const index = await (await fetch(`/data/models/${v}/index.json`)).json();
+  $("level").innerHTML = index.map(x => `<option value="${x.file}">${x.file.replace(".json", "").replace("_", ".")} (${x.meshes} meshes)</option>`).join("");
+  await loadLevel();
+}
+async function init() {
+  try {
+    const have = [];
+    for (const v of Object.keys(VERSIONS)) if ((await fetch(`/data/models/${v}/index.json`)).ok) have.push(v);
+    $("version").innerHTML = have.map(v => `<option value="${v}">${VERSIONS[v]}</option>`).join("");
+    $("version").onchange = loadVersion; $("level").onchange = loadLevel; $("owner").onchange = loadOwner; $("mesh").onchange = build;
+    ["wire", "cull"].forEach(id => $(id).onchange = draw);
+    ["flat", "markflat", "assemble"].forEach(id => $(id).onchange = build);
+    $("oplay").onclick = () => { objPlaying = !objPlaying; $("oplay").textContent = objPlaying ? "Pause" : "Play"; };
+    $("otime").oninput = () => { if (!obj || !obj.anim) return; objPlaying = false; $("oplay").textContent = "Play";
+      objT = $("otime").value / 1000 * (obj.anim.times[obj.anim.times.length - 1] || 1); poseObject(); };
+    await loadVersion();
+    requestAnimationFrame(objTick);
+  } catch (e) {
+    $("err").textContent = `Could not load the exported models (${e}). Run tools/formats/lev_models.py VERSION --all first.`;
+  }
+}
+init();
+</script>
+</body>
+</html>

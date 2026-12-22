@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Skeleton animation viewer - Nightmare Creatures</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; display:flex; flex-direction:column; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { font-size:17px; margin:0 0 4px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1200px; }
+  .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-top:8px; }
+  label { color:var(--dim); font-size:13px; }
+  select, button { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 8px; font:inherit; }
+  input[type=range] { width:260px; vertical-align:middle; }
+  #wrap { flex:1; position:relative; min-height:300px; }
+  canvas { width:100%; height:100%; display:block; cursor:grab; }
+  #info { position:absolute; left:10px; bottom:8px; font:12px Consolas, monospace; color:var(--acc); background:#0008; padding:4px 8px; border-radius:4px; white-space:pre; }
+  #err { color:#e07a6a; padding:10px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Skeletons and animations (<code>Perso</code> + <code>ANM</code> records)</h1>
+  <div class="note">
+    Joints (dots) and bones (lines) of a character, posed with the formulas of the game's
+    <code>calc_perso_matrix</code>: angles from the animation keyframes, rotation per joint, parent &times; child.
+    Between keyframes the angles follow the game's <b>easing curve</b> (<code>GetBSplineValY</code>: two bytes per
+    key segment shape it; most segments are almost linear) and take the short way round, as
+    <code>GT_InterpolatePositionW</code> does. <b>Walk</b>: the game moves a character by keeping one body part
+    planted (animation event type 0 names it; <code>MovePerso3D</code>); the viewer does the same, so the
+    skeleton travels over the grid and the camera follows. Speed events (types 3 and 4: forward speed, jumps)
+    are not simulated. Root bone in orange. Drag to rotate, scroll to zoom, right-drag (or Shift-drag) to pan.
+  </div>
+  <div class="controls">
+    <label>Version <select id="version"></select></label>
+    <label>Level <select id="level"></select></label>
+    <label>Character <select id="character"></select></label>
+    <label>Animation <select id="anim"></select></label>
+  </div>
+  <div class="controls">
+    <button id="play">Pause</button>
+    <label>Time <input type="range" id="time" min="0" max="1000" value="0"></label>
+    <label>Speed <select id="speed"><option value="0.25">0.25&times;</option><option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option><option value="2">2&times;</option></select></label>
+    <label><input type="checkbox" id="rest"> rest pose (angles stored in the nodes)</label>
+    <label><input type="checkbox" id="ease" checked> game's easing curve</label>
+    <label><input type="checkbox" id="walk" checked> walk (keep the planted body part still)</label>
+    <label><input type="checkbox" id="events" checked> events</label>
+  </div>
+</header>
+<div id="wrap"><canvas id="cv"></canvas><div id="info"></div></div>
+<div id="err"></div>
+<script>
+const VERSIONS = { win_iso: "PC (Windows CD)", ps1_eur: "PS1 Europe", ps1_ger: "PS1 Germany", n64_usa: "N64 (USA)" };
+const animLabel = a => `slot ${a.slot}${a.name ? " " + a.name : ""}`;
+// What the game does with each character event type (docs/formats/events.md; "?" = reading not settled).
+const EVENTS = { 0: "plant body part", 1: "sound", 3: "forward speed +", 4: "second speed +", 5: "third speed +",
+  6: "land", 9: "random sound", 11: "attack window on", 12: "attack window off", 14: "striking part",
+  16: "repeat count", 17: "mix-layer setting", 18: "state flag", 22: "release held object", 26: "state flag",
+  27: "impact burst + camera shake", 36: "state flag off", 37: "(read by nothing)", 39: "ready to release",
+  40: "grab object", 41: "second striking part", 44: "state flag off", 45: "global effect", 46: "state flag",
+  47: "state flag on", 48: "state flag off", 51: "trail? on", 52: "trail? off", 53: "state flag",
+  55: "(read by nothing)", 56: "cross-fade time", 57: "start speed 2", 58: "start speed 3", 59: "bobbing size",
+  61: "state flag", 62: "footstep sound", 63: "state flag", 65: "effect between parts", 66: "stop effects",
+  80: "dust", 84: "camera on character", 85: "camera back", 88: "effect between parts", 90: "state flag",
+  92: "state flag", 101: "re-attach part", 200: "mark part (cut?)", 201: "blood at cut part?", 202: "unmark part",
+  204: "global trigger", 205: "effect", 220: "teleport setup", 221: "teleport", 222: "teleport x",
+  223: "teleport z", 224: "teleport setup", 225: "teleport facing", 226: "teleport setup", 227: "teleport setup",
+  228: "teleport sector list", 229: "break object", 230: "AI flag on", 231: "AI flag off" };
+const $ = id => document.getElementById(id);
+const cv = $("cv"), gl = cv.getContext("webgl", { antialias: true });
+let data = null, ch = null, anim = null, playing = true, t = 0, last = performance.now(), radius = 300;
+let cam = { yaw: 0.9, pitch: 0.35, dist: 900, tx: 0, ty: 0, tz: 0 };
+
+// ---------- matrix helpers ----------
+const mul4 = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+  let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+const persp = (fov, asp, n, f) => { const q = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+  o[0] = q / asp; o[5] = q; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; };
+function view() {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const ex = cam.tx + cam.dist * cp * sy, ey = cam.ty + cam.dist * sp, ez = cam.tz + cam.dist * cp * cy;
+  let fx = cam.tx - ex, fy = cam.ty - ey, fz = cam.tz - ez; const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+  let sx = -fz, sz = fx; const sl = Math.hypot(sx, sz); sx /= sl; sz /= sl;
+  const ux = -sz * fy, uy = sz * fx - sx * fz, uz = sx * fy;
+  return new Float32Array([sx, ux, -fx, 0, 0, uy, -fy, 0, sz, uz, -fz, 0,
+    -(sx * ex + sz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1]);
+}
+
+// ---------- the game's joint rotation (calc_perso_matrix) ----------
+function rotation(a40, a44, a48) {
+  const ang = v => ((((v + 2) >> 4) & 0xFFF) * 2 * Math.PI) / 4096;
+  const A = ang(a40), B = ang(a44), C = ang(a48);
+  const cA = Math.cos(A), sA = Math.sin(A), cB = Math.cos(B), sB = Math.sin(B), cC = Math.cos(C), sC = Math.sin(C);
+  return [[cC * cB, -sC, -cC * sB],
+          [sC * cB * cA - sB * sA, cC * cA, -(sC * sB * cA + cB * sA)],
+          [sC * cB * sA + sB * cA, cC * sA, cB * cA - sC * sB * sA]];
+}
+const m3 = (a, b) => a.map((row, i) => [0, 1, 2].map(j => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
+// The game stands the body up through the root's parent orientation: a -90 degree turn of the
+// third angle (CONFIRMED numerically: 52 of 54 hero poses upright, 3 of 54 without it).
+const BASE = rotation(0, 0, -0x4000);
+const mv = (m, v) => [0, 1, 2].map(i => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]);
+
+// ---------- the game's easing (GetBSplineValY, NC.EXE 0x405E70) ----------
+// f = position inside the key segment, 0..1024; b, c = the segment's two easing bytes; result 0..1024.
+// Angles are 16-bit (0x10000 = one turn); the game's sine/cosine tables hold 4096 values of 1.14 fixed point.
+const T12 = a => ((a >> 4) & 0xFFF) * 2 * Math.PI / 4096;
+const COS = a => Math.round(16384 * Math.cos(T12(a))), SIN = a => Math.round(16384 * Math.sin(T12(a)));
+function easing(f, b, c) {
+  const th = f * 32, k1 = 2 * c + 0x200 - 2 * b, h = 0x2000 - Math.trunc(COS(th) / 2);
+  if (th < 0x4000) return (h * k1 + SIN(th) * 2 * b + 0x2000) >> 14;
+  return ((h * k1 + (0x4000 - COS(th - 0x4000)) * (0x200 - 2 * c) + 0x2000) >> 14) + 2 * b;
+}
+const s16 = v => (v << 16) >> 16;
+function anglesAt(time) {          // per channel (x, y, z): GT_GetAnimTimePosi + GT_InterpolatePositionW
+  const times = anim.times, keys = anim.keys, n = keys.length;
+  if (n === 1 || time <= times[0]) return keys[0];
+  let i = 0; while (i < n - 2 && time > times[i + 1]) i++;
+  const span = Math.max(times[i + 1] - times[i], 1);
+  const f = Math.min(Math.max(Math.trunc((time - times[i]) * 1024 / span), 0), 1024);
+  const e = anim.ease || [], y = $("ease").checked && e.length >= 2 * i + 2 ? easing(f, e[2 * i], e[2 * i + 1]) : f;
+  return keys[i].map((a, c) => a.map((v, j) => v + ((s16(keys[i + 1][c][j] - v) * y) >> 10)));   // short way round
+}
+
+// ---------- walking: the game keeps the body part named by event type 0 in place (MovePerso3D) ----------
+let track = null, travel = [0, 0], prevT = 0;
+function plantTrack() {            // per time step: the [x, z] shift that keeps the planted part still
+  track = null;
+  const ev = anim && anim.events ? anim.events.filter(e => e[0] === 0).sort((a, b) => a[1] - b[1]) : [];
+  if (!ev.length || $("rest").checked) return;
+  const end = anim.times[anim.times.length - 1] || 1, step = 2, out = [], parts = [];
+  let cur = null, anchor = null, off = [0, 0];
+  for (let time = 0; time <= end + step; time += step) {
+    const due = ev.filter(e => e[1] <= time).pop() || ev[ev.length - 1];   // before the first: the last one (loop)
+    const w = solve(time, true);
+    if (due[2] !== cur) {
+      cur = due[2];
+      const p = w.get(cur);
+      anchor = p ? [p.T[0] + off[0], p.T[2] + off[1]] : null;
+    }
+    const p = anchor && w.get(cur);
+    if (p) off = [anchor[0] - p.T[0], anchor[1] - p.T[2]];
+    out.push(off[0], off[1]); parts.push(cur);
+  }
+  track = { out, parts, step };
+}
+function shiftAt(time) {           // [x, z, planted channel] at a time of the current loop
+  if (!track || !$("walk").checked) return [0, 0, null];
+  const s = Math.min(Math.round(time / track.step), track.parts.length - 1);
+  return [track.out[2 * s], track.out[2 * s + 1], track.parts[s]];
+}
+function solve(time, raw) {        // world position of every joint (raw: without the walk shift)
+  const angles = $("rest").checked || !anim ? null : anglesAt(time);
+  const byK = new Map(ch.nodes.map(n => [n.k, n])), world = new Map();
+  const get = k => {
+    if (world.has(k)) return world.get(k);
+    const n = byK.get(k), a = angles && angles[k] ? angles[k] : n.rest;
+    const R = rotation(Math.round(a[0]), Math.round(a[1]), Math.round(a[2]));
+    let res;
+    if (n.parent < 0 || !byK.has(n.parent)) res = { R: m3(BASE, R), T: mv(BASE, n.offset) };   // game's standing orientation
+    else { const p = get(n.parent); const o = mv(p.R, n.offset); res = { R: m3(p.R, R), T: [o[0] + p.T[0], o[1] + p.T[1], o[2] + p.T[2]] }; }
+    world.set(k, res); return res;
+  };
+  ch.nodes.forEach(n => get(n.k));
+  if (!raw) {
+    const s = shiftAt(time), dx = travel[0] + s[0], dz = travel[1] + s[1];
+    world.forEach(v => { v.T = [v.T[0] + dx, v.T[1], v.T[2] + dz]; });
+  }
+  return world;
+}
+
+// ---------- drawing (lines and points only) ----------
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, "attribute vec3 aPos; uniform mat4 uMvp; void main(){ gl_Position = uMvp * vec4(aPos, 1.0); gl_PointSize = 7.0; }"));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, "precision mediump float; uniform vec4 uCol; void main(){ gl_FragColor = uCol; }"));
+gl.linkProgram(prog);
+const L = { pos: gl.getAttribLocation(prog, "aPos"), mvp: gl.getUniformLocation(prog, "uMvp"), col: gl.getUniformLocation(prog, "uCol") };
+const buf = gl.createBuffer();
+function drawSet(arr, mode, col) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(L.pos); gl.vertexAttribPointer(L.pos, 3, gl.FLOAT, false, 0, 0);
+  gl.uniform4f(L.col, ...col); gl.drawArrays(mode, 0, arr.length / 3);
+}
+function draw() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(0.09, 0.09, 0.11, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  if (!ch) return;
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(L.mvp, false, mul4(persp(0.8, w / Math.max(h, 1), radius * 0.01, radius * 50), view()));
+  const world = solve(t), P = v => [v[0], -v[1], v[2]];          // PS1 y points down
+  const root = world.get(ch.nodes[0].k);
+  if ($("walk").checked && track && root) { cam.tx = root.T[0]; cam.tz = root.T[2]; }   // the camera follows
+  const grid = [], sp = radius / 8, gx = Math.round(cam.tx / sp) * sp, gz = Math.round(cam.tz / sp) * sp;
+  for (let i = -8; i <= 8; i++) grid.push(gx + i * sp, 0, gz - 8 * sp, gx + i * sp, 0, gz + 8 * sp, gx - 8 * sp, 0, gz + i * sp, gx + 8 * sp, 0, gz + i * sp);
+  drawSet(grid, gl.LINES, [0.25, 0.27, 0.32, 1]);
+  const bones = [], rootBones = [], joints = [];
+  for (const n of ch.nodes) {
+    const me = world.get(n.k); joints.push(...P(me.T));
+    if (n.parent >= 0 && world.has(n.parent)) (n.parent === ch.nodes[0].k ? rootBones : bones).push(...P(world.get(n.parent).T), ...P(me.T));
+  }
+  drawSet(bones, gl.LINES, [0.85, 0.85, 0.9, 1]);
+  drawSet(rootBones, gl.LINES, [0.95, 0.6, 0.2, 1]);
+  drawSet(joints, gl.POINTS, [0.78, 0.64, 0.35, 1]);
+  const planted = shiftAt(t)[2];
+  if (planted !== null && world.has(planted)) drawSet(P(world.get(planted).T), gl.POINTS, [0.3, 0.9, 0.5, 1]);
+  const last = anim ? anim.times[anim.times.length - 1] : 0;
+  $("info").textContent = `${ch.nodes.length} joints` + (anim ? `, animation ${animLabel(anim)}: ${anim.keys.length} keyframes, ${anim.channels} channels, time ${Math.round(t)} / ${last}` +
+    (track && $("walk").checked ? `\nplanted: channel ${planted} (green); walked ${Math.round(Math.hypot(travel[0] + shiftAt(t)[0], travel[1] + shiftAt(t)[1]))} units` :
+     anim.events && !anim.events.some(e => e[0] === 0) ? "\nno planted body part (no event of type 0)" : "") : ", no animation") +
+    (anim && anim.events && anim.events.length && $("events").checked ? "\nevents (> = passed in this loop):\n" +
+      anim.events.slice().sort((a, b) => a[1] - b[1]).slice(0, 16).map(e =>
+        `${e[1] <= t ? ">" : " "} ${String(e[1]).padStart(4)}  ${EVENTS[e[0]] || "type " + e[0]} [${e[0]}] ${e[2]}`).join("\n") +
+      (anim.events.length > 16 ? `\n  ... ${anim.events.length - 16} more` : "") : "");
+}
+function tick(now) {
+  const dt = now - last; last = now;
+  if (playing && anim && !$("rest").checked) {
+    const end = anim.times[anim.times.length - 1] || 1;
+    const nt = t + dt * 0.06 * 60 / 1000 * 25 * +$("speed").value;                    // ~25 time units per frame at 1x
+    if (nt >= end && track) { const s = shiftAt(end); travel = [travel[0] + s[0], travel[1] + s[1]]; }   // keep walking
+    t = nt % end;
+    $("time").value = Math.round((t / end) * 1000);
+  }
+  draw(); requestAnimationFrame(tick);
+}
+
+// ---------- mouse ----------
+let drag = null;
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; });
+window.addEventListener("mouseup", () => { drag = null; });
+window.addEventListener("mousemove", e => {
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { const s = cam.dist / 600; cam.tx -= dx * s * Math.cos(cam.yaw); cam.tz += dx * s * Math.sin(cam.yaw); cam.ty += dy * s; }
+  else { cam.yaw -= dx * 0.01; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy * 0.01)); }
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY * 0.001); }, { passive: false });
+
+// ---------- loading ----------
+function pickAnim() {
+  const i = $("anim").value; anim = i === "" ? null : data.anims[+i]; t = 0; travel = [0, 0];
+  plantTrack();
+  const world = solve(0, true); let r = 50; world.forEach(v => r = Math.max(r, Math.hypot(...v.T)));
+  radius = r * 1.3; cam.dist = radius * 3; cam.ty = -radius * 0.4; cam.tx = 0; cam.tz = 0;
+}
+function pickCharacter() {
+  ch = data.characters[+$("character").value];
+  $("anim").innerHTML = ch.anims.length ? ch.anims.map(i => `<option value="${i}" ${i === ch.default_anim ? "selected" : ""}>${animLabel(data.anims[i])} (${data.anims[i].keys.length} keys)${i === ch.default_anim ? " - default" : ""}</option>`).join("")
+                                       : `<option value="">(no matching animation)</option>`;
+  pickAnim();
+}
+async function loadLevel() {
+  data = await (await fetch(`/data/anims/${$("version").value}/${$("level").value}`)).json();
+  $("character").innerHTML = data.characters.map((c, i) => `<option value="${i}">${c.label} (${c.nodes.length} joints, ${c.anims.length} anims)</option>`).join("");
+  pickCharacter();
+}
+async function loadVersion() {
+  const index = await (await fetch(`/data/anims/${$("version").value}/index.json`)).json();
+  $("level").innerHTML = index.map(x => `<option value="${x.file}">${x.file.replace(".json", "").replace("_", ".")} (${x.characters} characters)</option>`).join("");
+  await loadLevel();
+}
+async function init() {
+  try {
+    $("version").innerHTML = Object.entries(VERSIONS).map(([v, s]) => `<option value="${v}">${s}</option>`).join("");
+    $("version").onchange = loadVersion; $("level").onchange = loadLevel; $("character").onchange = pickCharacter; $("anim").onchange = pickAnim;
+    $("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; };
+    $("walk").onchange = () => { travel = [0, 0]; cam.tx = 0; cam.tz = 0; };
+    $("ease").onchange = () => { travel = [0, 0]; plantTrack(); };
+    $("rest").onchange = () => { travel = [0, 0]; plantTrack(); };
+    $("time").oninput = () => { if (anim) { playing = false; $("play").textContent = "Play"; t = $("time").value / 1000 * (anim.times[anim.times.length - 1] || 1); } };
+    await loadVersion();
+    requestAnimationFrame(tick);
+  } catch (e) {
+    $("err").textContent = `Could not load the exported animations (${e}). Run tools/formats/lev_anims.py VERSION --all first.`;
+  }
+}
+init();
+</script>
+</body>
+</html>

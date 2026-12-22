@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Captures side by side - Nightmare Creatures reference captures</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding:14px 18px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { font-size:17px; margin:0 0 6px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1150px; }
+  .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-top:10px; }
+  label { color:var(--dim); font-size:13px; }
+  .dim { color:var(--dim); }
+  select, button { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 8px; font:inherit; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  #bar { flex:1 1 320px; accent-color:var(--acc); }
+  #time { font-family:Consolas, monospace; color:var(--acc); min-width:150px; }
+  main { padding:16px 18px 40px; display:grid; gap:14px; grid-template-columns:repeat(var(--cols, 2), minmax(0, 1fr)); }
+  figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px; position:relative; }
+  figcaption { font-size:12px; color:var(--dim); margin-bottom:6px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  figcaption b { color:var(--text); font-weight:600; }
+  video, .missing { display:block; width:100%; aspect-ratio:4 / 3; background:#000; }
+  .missing { display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:13px; background:#0c0d10;
+             aspect-ratio:auto; min-height:90px; }
+  .state { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); background:rgba(0,0,0,0.7);
+           color:var(--acc); padding:4px 10px; border-radius:4px; font-size:13px; display:none; pointer-events:none; }
+  .clock { position:absolute; right:14px; bottom:12px; font:12px Consolas, monospace; color:var(--dim);
+           background:rgba(0,0,0,0.55); padding:1px 5px; border-radius:3px; pointer-events:none; }
+  .err { color:#e07a6a; padding:20px; }
+  code { color:var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Reference captures side by side</h1>
+  <div class="note">
+    The same scene of every capture plays at once, on <b>one shared clock</b>. Each capture's scenes are named by eye
+    in <code>docs/captures/&lt;capture&gt;.tsv</code> (from <code>tools/capture/timeline.py --tsv</code> and its scene
+    picture); <code>tools/capture/scene_index.py</code> turns those files into the index this page reads.
+    <b>Line up at</b> the start or the end of the scene: a capture whose scene is shorter waits, or stops on its last
+    frame. A <b>step</b> is 1/50 s (one PAL frame; NTSC frames are 1/60 s). Keys: space play / pause, &larr; &rarr; step,
+    Shift+&larr; &rarr; one second, Page Up / Down previous / next scene, Home back to the start.
+    The captures are local recordings of your own discs: never published. They show content, scene order and menu
+    waits faithfully, but are <b>no reference for frame pacing in busy scenes</b> (<code>docs/CAPTURES.md</code>,
+    "How fast the demos run").
+  </div>
+  <div class="controls">
+    <label>Scene <select id="scene"></select></label>
+    <button id="prev" title="previous scene (Page Up)">&#9650;</button>
+    <button id="next" title="next scene (Page Down)">&#9660;</button>
+    <label>Loop <select id="loop"></select></label>
+    <label>Line up at <select id="align"><option value="start">the start</option><option value="end">the end</option></select></label>
+    <label>Speed <select id="speed"><option value="1">1&times;</option><option value="0.5">1/2&times;</option><option value="0.25">1/4&times;</option></select></label>
+    <label>Sound from <select id="sound"></select></label>
+    <label><input type="checkbox" id="auto"> go on to the next scene</label>
+    <label>Columns <select id="cols"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+  </div>
+  <div class="controls">
+    <button id="play">Play / pause</button>
+    <button id="back">&#9664; step</button>
+    <button id="fwd">step &#9654;</button>
+    <input type="range" id="bar" min="0" max="1" step="0.02" value="0">
+    <span id="time"></span>
+  </div>
+  <div class="controls" id="versions"></div>
+</header>
+<main id="grid"></main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const NAME = { win_iso: "PC", ps1_usa: "PS1 USA", ps1_eur: "PS1 Europe", ps1_ger: "PS1 Germany", ps1_jpn: "PS1 Japan", n64_usa: "N64" };
+const SHORT = { win_iso: "PC", ps1_usa: "USA", ps1_eur: "EUR", ps1_ger: "GER", ps1_jpn: "JPN", n64_usa: "N64" };
+const ORDER = ["win_iso", "ps1_usa", "ps1_eur", "ps1_ger", "ps1_jpn", "n64_usa"];
+const STEP = 1 / 50;
+
+// The demo levels in the order every version plays them (engine/game-flags.md, "When the attract demo starts").
+const PLACE = ["", "Highgate Cemetery", "City", "Bloomsbury", "Thames Tunnel", "London Zoo", "Marylebone"];
+const HERO = ["", "Nadia", "Ignatius", "Nadia", "Ignatius", "Nadia", "Ignatius"];
+
+// The known labels in the order the game shows them, with what each one is.
+const KNOWN = [["notice", "Anti-piracy notice"], ["publisher", "Publisher's logo or credit"], ["kalisto", "Kalisto logo"]];
+for (let k = 1; k <= 7; k++) KNOWN.push([`prologue ${k}`, `Intro: prologue, page ${k}`]);
+KNOWN.push(["intro", "Intro film"], ["intro title", "Intro film: title"], ["intro caption", "Intro film: closing caption"],
+           ["title", "Title picture (loading)"]);
+for (let k = 1; k <= 7; k++) {
+  KNOWN.push([`menu ${k}`, `Title menu, wait ${k}`]);
+  if (k <= 6) KNOWN.push([`briefing ${k}`, `Briefing ${k}: ${PLACE[k]}`], [`demo ${k}`, `Demo ${k}: ${PLACE[k]} (${HERO[k]})`]);
+}
+const RANK = new Map(KNOWN.map(([label], i) => [label, i]));
+const DESCRIBE = new Map(KNOWN);
+
+let INDEX = null;
+let panes = [];
+const S = { shown: new Set(), loop: 1, label: null, align: "start", speed: 1, sound: "", auto: false,
+            t: 0, L: 0, playing: false, last: 0, hold: 0, lead: null };
+
+function clock(x) { const t = Math.round(x * 10); return `${Math.floor(t / 600)}:${(t % 600 / 10).toFixed(1).padStart(4, "0")}`; }
+function inOrder() {
+  return [...INDEX.captures].sort((a, b) => (ORDER.indexOf(a.version) - ORDER.indexOf(b.version)) || a.name.localeCompare(b.name));
+}
+function shown() { return inOrder().filter(c => S.shown.has(c.name)); }
+function title(c, names = NAME) {
+  // the version's name; when another shown capture has the same version, also which capture ("PC nocd_01")
+  const base = names[c.version] || c.version;
+  return shown().some(o => o !== c && o.version === c.version) ? `${base} ${c.name.slice(c.version.length + 1)}` : base;
+}
+
+function labels() {
+  // the labels that at least one shown capture has in this loop: known ones in game order, others after them by time
+  const first = new Map();
+  for (const c of shown()) for (const s of c.scenes) if (s.loop === S.loop && !first.has(s.label)) first.set(s.label, s.start);
+  const rank = l => RANK.has(l) ? RANK.get(l) : 1e6 + first.get(l);
+  return [...first.keys()].sort((a, b) => rank(a) - rank(b));
+}
+
+function fillVersions() {
+  $("versions").innerHTML = '<span class="dim">Show:</span> ' + inOrder().map(c =>
+    `<label><input type="checkbox" data-name="${esc(c.name)}" ${S.shown.has(c.name) ? "checked" : ""}> ` +
+    `${esc(NAME[c.version] || c.version)} <span class="dim">(${esc(c.name)})</span></label>`).join(" ");
+  $("versions").querySelectorAll("input").forEach(box => box.onchange = () => {
+    if (box.checked) S.shown.add(box.dataset.name); else S.shown.delete(box.dataset.name);
+    fillPickers(); build();
+  });
+}
+
+function fillPickers() {
+  const loops = [...new Set(shown().flatMap(c => c.scenes.map(s => s.loop)))].sort((a, b) => a - b);
+  if (!loops.includes(S.loop)) S.loop = loops[0] || 1;
+  $("loop").innerHTML = loops.map(l => `<option value="${l}" ${l === S.loop ? "selected" : ""}>${l}</option>`).join("");
+  const list = labels();
+  if (!list.includes(S.label)) S.label = list.includes("demo 1") ? "demo 1" : (list[0] || null);
+  $("scene").innerHTML = list.map(l => {
+    const who = shown().filter(c => c.scenes.some(s => s.loop === S.loop && s.label === l)).map(c => title(c, SHORT));
+    return `<option value="${esc(l)}" ${l === S.label ? "selected" : ""}>${esc(DESCRIBE.get(l) || l)}   [${who.join(" ")}]</option>`;
+  }).join("");
+  if (S.sound && !S.shown.has(S.sound)) S.sound = "";
+  $("sound").innerHTML = `<option value="">nobody</option>` + shown().map(c =>
+    `<option value="${esc(c.name)}" ${c.name === S.sound ? "selected" : ""}>${esc(title(c))}</option>`).join("");
+}
+
+function build() {
+  // one pane per shown capture; a video element is kept while its file stays the same (no reload)
+  const old = new Map(panes.filter(p => p.video).map(p => [p.video.dataset.url, p.video]));
+  $("grid").innerHTML = "";
+  panes = [];
+  for (const cap of shown()) {
+    const scene = cap.scenes.find(s => s.loop === S.loop && s.label === S.label) || null;
+    const fig = document.createElement("figure");
+    const caption = document.createElement("figcaption");
+    fig.appendChild(caption);
+    let video = null;
+    if (scene) {
+      const url = cap.files[scene.file].url;
+      video = old.get(url) || document.createElement("video");
+      old.delete(url);
+      if (video.dataset.url !== url) { video.preload = "auto"; video.src = url; video.dataset.url = url; }
+      fig.appendChild(video);
+    } else {
+      const div = document.createElement("div");
+      div.className = "missing";
+      div.textContent = `no "${S.label}" in loop ${S.loop} of this capture`;
+      fig.appendChild(div);
+    }
+    const state = document.createElement("div"); state.className = "state"; fig.appendChild(state);
+    const own = document.createElement("div"); own.className = "clock"; fig.appendChild(own);
+    $("grid").appendChild(fig);
+    panes.push({ cap, scene, video, caption, state, own, len: scene ? scene.out - scene.in : 0 });
+  }
+  const first = panes.find(p => p.scene);
+  for (const p of panes) {
+    const name = esc(title(p.cap));
+    if (!p.scene) { p.caption.innerHTML = `<b>${name}</b><span>${esc(p.cap.name)}</span>`; continue; }
+    const f = p.cap.files[p.scene.file];
+    const d = p.len - first.len;
+    const diff = p !== first ? ` (${d >= 0 ? "+" : "&minus;"}${Math.abs(d).toFixed(1)} s)` : "";
+    p.caption.innerHTML = `<b>${name}</b><span>${clock(p.scene.start)} &ndash; ${clock(p.scene.end)} of the capture, ` +
+      `<b>${p.len.toFixed(1)} s</b>${diff}, ${f.fps.toFixed(2)} frames a second, scene #${p.scene.scene}</span>`;
+  }
+  S.L = Math.max(0, ...panes.map(p => p.len));
+  jump(0);
+  $("bar").max = S.L.toFixed(2);
+  for (const p of panes) if (p.video) p.video.muted = p.cap.name !== S.sound;
+}
+
+function local(p) {
+  // seconds into this pane's scene at the shared time, and a note when it is not playing
+  const x = S.align === "start" ? S.t : S.t - (S.L - p.len);
+  if (x < 0) return [0, `starts in ${(-x).toFixed(1)} s`];
+  if (x >= p.len) return [Math.max(0, p.len - 0.02), "ended"];
+  return [x, ""];
+}
+
+function sync(p) {
+  const v = p.video;
+  if (!v) return;
+  const [x, note] = local(p);
+  p.state.textContent = note;
+  p.state.style.display = note ? "block" : "none";
+  p.own.textContent = `${x.toFixed(2)} s`;
+  if (v.readyState < 1) return;
+  const target = p.scene.in + x;
+  if (!S.playing || note) {                       // still: show exactly the frame at the target time
+    if (!v.paused) v.pause();
+    if (!v.seeking && Math.abs(v.currentTime - target) > 0.004) v.currentTime = target;
+    return;
+  }
+  if (v.paused) {                                 // start playing from the target time
+    if (!v.seeking && Math.abs(v.currentTime - target) > 0.05) v.currentTime = target;
+    v.playbackRate = S.speed;
+    v.play().catch(() => {});
+    return;
+  }
+  // playing: within a frame or two = leave it alone, a little off = run a little faster or slower
+  // until it is back, far off = jump. The video with the sound keeps its speed: the clock follows it.
+  const drift = v.currentTime - target;
+  if (Math.abs(drift) > 0.25) {
+    if (!v.seeking) v.currentTime = target;
+    v.playbackRate = S.speed;
+  } else if (p === S.lead) {
+    if (v.playbackRate !== S.speed) v.playbackRate = S.speed;
+  } else if (Math.abs(drift) > 0.03) {
+    v.playbackRate = S.speed * (1 - Math.max(-0.1, Math.min(0.1, drift * 1.5)));
+  } else if (v.playbackRate !== S.speed) {
+    v.playbackRate = S.speed;
+  }
+}
+
+function move(d) {
+  const list = labels();
+  const i = list.indexOf(S.label) + d;
+  if (i < 0 || i >= list.length) return false;
+  S.label = list[i];
+  fillPickers(); build();
+  return true;
+}
+
+function leader(now) {
+  // the pane whose sound is on, while it plays its scene. A browser plays a video with sound by
+  // the sound card's clock, so the shared clock is pulled towards that video instead of the other
+  // way round: its sound always runs at the chosen speed. Not for 0.4 s after a jump, while that
+  // video is still seeking to the new time.
+  const p = panes.find(q => q.video && q.cap.name === S.sound);
+  if (!p || now < S.hold || p.video.paused || p.video.seeking || p.video.readyState < 3 || local(p)[1]) return null;
+  return p;
+}
+
+function jump(t) { S.t = Math.max(0, Math.min(S.L, t)); S.hold = performance.now() + 400; }
+
+function tick(now) {
+  S.lead = null;
+  if (S.playing) {
+    S.t += (now - S.last) / 1000 * S.speed;       // the clock runs on its own ...
+    const lead = leader(now);
+    if (lead) {                                   // ... and is pulled a tenth of the way to the sound each frame
+      S.lead = lead;
+      const x = lead.video.currentTime - lead.scene.in;
+      const err = (S.align === "start" ? x : x + (S.L - lead.len)) - S.t;
+      S.t += Math.abs(err) > 0.25 ? err : err * 0.1;
+    }
+    if (S.t >= S.L) {
+      S.t = S.L;
+      if (!(S.auto && move(+1))) S.playing = false;
+    }
+  }
+  S.last = now;
+  panes.forEach(sync);
+  if (document.activeElement !== $("bar")) $("bar").value = S.t.toFixed(2);
+  $("time").textContent = `${S.t.toFixed(2)} s of ${S.L.toFixed(1)} s`;
+  requestAnimationFrame(tick);
+}
+
+function toggle() { if (S.t >= S.L) jump(0); S.playing = !S.playing; }
+function nudge(dt) { S.playing = false; jump(S.t + dt); }
+
+$("play").onclick = toggle;
+$("back").onclick = () => nudge(-STEP);
+$("fwd").onclick = () => nudge(+STEP);
+$("prev").onclick = () => move(-1);
+$("next").onclick = () => move(+1);
+$("scene").onchange = () => { S.label = $("scene").value; build(); };
+$("loop").onchange = () => { S.loop = +$("loop").value; fillPickers(); build(); };
+$("align").onchange = () => { S.align = $("align").value; };
+$("speed").onchange = () => { S.speed = +$("speed").value; };
+$("sound").onchange = () => { S.sound = $("sound").value; for (const p of panes) if (p.video) p.video.muted = p.cap.name !== S.sound; };
+$("auto").onchange = () => { S.auto = $("auto").checked; };
+$("cols").onchange = () => $("grid").style.setProperty("--cols", $("cols").value);
+$("bar").oninput = () => { jump(+$("bar").value); };
+$("bar").onchange = () => $("bar").blur();
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  const keys = { " ": toggle, ArrowLeft: () => nudge(e.shiftKey ? -1 : -STEP), ArrowRight: () => nudge(e.shiftKey ? 1 : STEP),
+                 PageUp: () => move(-1), PageDown: () => move(+1), Home: () => jump(0) };
+  if (keys[e.key]) { e.preventDefault(); keys[e.key](); }
+});
+
+fetch("/captures/index.json").then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(data => {
+  INDEX = data;
+  if (!INDEX.captures.length) throw new Error("the index lists no captures");
+  for (const c of INDEX.captures) S.shown.add(c.name);
+  S.sound = inOrder()[0].name;
+  fillVersions(); fillPickers(); build();
+  requestAnimationFrame(now => { S.last = now; tick(now); });
+}).catch(err => {
+  $("grid").innerHTML = `<div class="err">No capture index (${esc(err.message)}). Build it from the project root with ` +
+    `<code>.venv\\Scripts\\python.exe -I tools\\capture\\scene_index.py</code>, then reload.</div>`;
+});
+</script>
+</body>
+</html>

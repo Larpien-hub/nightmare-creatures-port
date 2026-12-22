@@ -1,0 +1,16 @@
+# Scenes of win_iso_handsoff_04 between black gaps (tools/capture/timeline.py),
+# in seconds of capture time. loop = which pass of the attract loop; label = the
+# same name for the same scene in every version (see tools/viewers/captures.html).
+# The port (2026-12-11): NC.EXE 1.0 with our WINMM.dll (every patch of plan step 5 on, among
+# them game_clock and frame_cap), dgVoodoo2 in a window, Direct3D, with sound. Labels as in
+# win_iso_handsoff_03: the films keep their lengths; the title menu now stays 24.7 s (750
+# frames at 30 a second) instead of 1.7 s before the intro starts again (loop 2). The last
+# scene is cut off by the end of the recording, so it is left unnamed.
+scene	start	end	loop	label
+2	0.80	15.40	1	publisher
+4	18.43	26.10	1	kalisto
+6	27.30	110.53	1	intro
+8	116.52	121.58	1	title
+10	122.17	146.83	1	menu 1
+12	148.67	156.35	2	kalisto
+14	157.55	233.92		

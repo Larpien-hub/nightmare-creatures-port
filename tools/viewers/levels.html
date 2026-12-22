@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Level viewer - Nightmare Creatures sectors in 3D</title>
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; }
+  * { box-sizing: border-box; }
+  html, body { height:100%; margin:0; }
+  body { background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; display:flex; flex-direction:column; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { font-size:17px; margin:0 0 4px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1200px; } .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-top:8px; }
+  label { color:var(--dim); font-size:13px; }
+  select, button { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 8px; font:inherit; }
+  button { cursor:pointer; }
+  #wrap { flex:1; position:relative; min-height:300px; }
+  canvas { width:100%; height:100%; display:block; cursor:grab; }
+  #stats { position:absolute; left:10px; bottom:8px; font:12px Consolas, monospace; color:var(--acc); background:#0008; padding:4px 8px; border-radius:4px; white-space:pre; }
+  #err { color:#e07a6a; padding:10px 16px; }
+  #trig { position:absolute; right:8px; top:8px; bottom:8px; width:min(430px, 45%); overflow:auto; background:#0c0d11ee; border:1px solid var(--line);
+          border-radius:6px; padding:8px 10px; font-size:12px; line-height:1.4; }
+  #trig .legend { color:var(--dim); margin-bottom:6px; } #trig .legend span { display:inline-block; margin:2px 10px 0 0; }
+  #trig .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+  #trig .ent { padding:6px 4px; border-top:1px solid var(--line); cursor:pointer; }
+  #trig .ent:hover, #trig .ent.sel { background:#ffffff12; }
+  #trig .ent b { color:var(--acc); font-weight:600; } #trig .sub { color:var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Level in 3D, built from its sectors (<code>.004</code>)</h1>
+  <div class="note">
+    Floors, second floors and ceilings are drawn from each sector's own polygon lists, textured with the level's pages and
+    palettes and shaded with the per-vertex shade bytes the way the PS1 does (texel × shade / 128).
+    <b>Walls</b> are built from the wall data hanging off the outline edges (vertex grid + quad/triangle lists, as
+    <code>build_sector_walls</code> does). Outline edges: yellow = carries wall data, grey = none. <b>Wall parts</b>
+    (checkbox): green = lower wall (from the neighbour's floor up), blue = upper wall (a lintel, the side under a second
+    floor), orange = middle wall the hero's blow breaks, red = middle wall only a trigger breaks; an opening without a
+    middle wall is a passage. <b>Highlight sectors</b>: outlines (yellow) the sectors whose flag word has the chosen
+    meaning (deep or shallow water, fire floors, obstacles, barriers for the other characters …) and counts them.
+    Red post = player start. Drag to rotate, scroll to zoom, right-drag (or Shift-drag) to pan.
+    <b>Objects</b> (doors, gates, crates, lamps …; needs <code>lev_models.py</code>, for the N64 <code>n64_models.py export</code>)
+    stand where the level puts them: position and angles from their record, assembled from their parts, the animated
+    ones moving in place.
+    <b>Triggers</b> (<code>lev_triggers.py</code>, all versions): what sets each object off. A post above each object in the
+    colour of its first trigger, lines from what sets it off (a step sector's centre, another object, a character's
+    start) to it; outlines: green = sectors the hero steps into, pink = sectors that wake a character, red = walls that
+    break, cyan = where a moving object arrives. The list on the right explains each object; click one to go there.
+    <b>N64</b>: floors, second floors and ceilings use the N64's own texturing: a 64&times;64 tile (the PC/PS1 page's
+    square) repeated across the surface, texel coordinates from the sector's mapping record (vertex 0's texel plus a
+    2&times;2 matrix applied to the position), the palette from the level's sector palette table (the PC's colours);
+    its walls are split into groups (a vertex mask, a page, a tile and a palette each) whose faces carry their own
+    texel coordinates in the tile. N64 shading: shade byte / 255 (the N64 colours its vertices with it).
+  </div>
+  <div class="controls">
+    <label>Version <select id="version"></select></label>
+    <label>Level <select id="level"></select></label>
+    <label><input type="checkbox" id="floor" checked> floors</label>
+    <label><input type="checkbox" id="floor2" checked> second floors</label>
+    <label><input type="checkbox" id="ceiling"> ceilings</label>
+    <label><input type="checkbox" id="wall" checked> walls</label>
+    <label><input type="checkbox" id="parts"> wall parts</label>
+    <label>highlight sectors <select id="flag"></select></label>
+    <label><input type="checkbox" id="edges"> outline edges</label>
+    <label><input type="checkbox" id="shade" checked> shade bytes</label>
+    <label><input type="checkbox" id="wire"> wireframe</label>
+    <label><input type="checkbox" id="objects" checked> objects</label>
+    <label><input type="checkbox" id="animobj" checked> animate them</label>
+    <label><input type="checkbox" id="triggers"> triggers</label>
+    <label><input type="checkbox" id="trigstart"> list the ones that run from the start</label>
+    <button id="home">whole level</button> <button id="startbtn">go to start</button>
+  </div>
+</header>
+<div id="wrap"><canvas id="cv"></canvas><div id="stats"></div><div id="trig" hidden></div></div>
+<div id="err"></div>
+<script>
+const $ = id => document.getElementById(id);
+const cv = $("cv"), gl = cv.getContext("webgl", { antialias: true });
+let level = null, texMeta = null, pageIdx = {}, glTex = {}, batches = [], lines = [], radius = 1000;
+let cam = { yaw: 0.6, pitch: 0.9, dist: 20000, tx: 0, ty: 0, tz: 0 };
+const VERSIONS = { win_iso: "PC (Windows CD)", ps1_eur: "PS1 Europe", ps1_usa: "PS1 USA", ps1_jpn: "PS1 Japan", n64_usa: "N64 (USA)" };
+let VERSION = "win_iso";
+
+// ---------- matrix helpers (column-major) ----------
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+  let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; };
+const perspective = (fov, asp, n, f) => { const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+  o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; };
+function view() {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const ex = cam.tx + cam.dist * cp * sy, ey = cam.ty + cam.dist * sp, ez = cam.tz + cam.dist * cp * cy;
+  let fx = cam.tx - ex, fy = cam.ty - ey, fz = cam.tz - ez; const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+  let sx = -fz, sz = fx; const sl = Math.hypot(sx, sz); sx /= sl; sz /= sl;
+  const ux = -sz * fy, uy = sz * fx - sx * fz, uz = sx * fy;
+  return new Float32Array([sx, ux, -fx, 0, 0, uy, -fy, 0, sz, uz, -fz, 0,
+    -(sx * ex + sz * ez), -(ux * ex + uy * ey + uz * ez), fx * ex + fy * ey + fz * ez, 1]);
+}
+
+// ---------- shaders: texture x vertex shade (PS1 modulation, 128 = 1.0) ----------
+function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER,
+  "attribute vec3 aPos; attribute vec2 aUv; attribute float aShade; uniform mat4 uMvp; varying vec2 vUv; varying float vShade;" +
+  "void main(){ vUv = aUv; vShade = aShade; gl_Position = uMvp * vec4(aPos, 1.0); }"));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER,
+  "precision mediump float; varying vec2 vUv; varying float vShade; uniform sampler2D uTex; uniform vec4 uTint; uniform float uUseTex;" +
+  "void main(){ vec4 c = uUseTex > 0.5 ? texture2D(uTex, vUv) : vec4(1.0); if (c.a < 0.5) discard;" +
+  " gl_FragColor = vec4(min(c.rgb * vShade, 1.0) * uTint.rgb, 1.0); }"));
+gl.linkProgram(prog);
+const loc = { pos: gl.getAttribLocation(prog, "aPos"), uv: gl.getAttribLocation(prog, "aUv"), sh: gl.getAttribLocation(prog, "aShade"),
+  mvp: gl.getUniformLocation(prog, "uMvp"), tex: gl.getUniformLocation(prog, "uTex"), tint: gl.getUniformLocation(prog, "uTint"),
+  useTex: gl.getUniformLocation(prog, "uUseTex") };
+
+// ---------- textures: page (4-bit colour numbers) + palette -> RGBA ----------
+async function pageIndices(k) {
+  if (pageIdx[k]) return pageIdx[k];
+  const im = new Image(); im.src = `/data/textures/${VERSION}/${level.texture_dir}/${texMeta.page_files[k]}`; await im.decode();
+  const c = document.createElement("canvas"); c.width = 256; c.height = 256; const x = c.getContext("2d"); x.drawImage(im, 0, 0);
+  const rgba = x.getImageData(0, 0, 256, 256).data, out = new Uint8Array(65536);
+  for (let i = 0; i < 65536; i++) out[i] = rgba[i * 4];
+  return (pageIdx[k] = out);
+}
+async function texture(page, pal, tile) {
+  // tile (N64 only): one 64 x 64 tile of the page picture (4 tiles per row), REPEATED across the
+  // surface the way the N64 draws its floors and ceilings; otherwise the whole 256 x 256 page, clamped
+  const key = page + "/" + pal + (tile === undefined ? "" : "/" + tile);
+  if (glTex[key]) return glTex[key];
+  const idx = await pageIndices(page), colours = texMeta.palettes[pal].map(h => [1, 3, 5, 7].map(i => parseInt(h.substr(i, 2), 16)));
+  const size = tile === undefined ? 256 : 64, ox = tile === undefined ? 0 : (tile % 4) * 64, oy = tile === undefined ? 0 : (tile >> 2) * 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) data.set(colours[idx[(oy + y) * 256 + ox + x] & 15], (y * size + x) * 4);
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const wrap = tile === undefined ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  return (glTex[key] = t);
+}
+
+// ---------- geometry ----------
+
+// ---------- level objects: placed by their stored position and angles, animated in place ----------
+// OBJ +0x18 x, y, z (height = -y), +0x20 angles orienting the root (set_obj_disp); meshes from the
+// level's model export (lev_models.py). CONFIRMED: the posed objects' lowest points sit a median
+// 1 unit from the floor of the sector they list. The skeleton viewer's formulas.
+let models = null, objBatches = [], animBatches = [], objT = 0, objLast = performance.now();
+function rotation(a40, a44, a48) {
+  const ang = v => ((((v + 2) >> 4) & 0xFFF) * 2 * Math.PI) / 4096;
+  const A = ang(a40), B = ang(a44), C = ang(a48);
+  const cA = Math.cos(A), sA = Math.sin(A), cB = Math.cos(B), sB = Math.sin(B), cC = Math.cos(C), sC = Math.sin(C);
+  return [[cC * cB, -sC, -cC * sB],
+          [sC * cB * cA - sB * sA, cC * cA, -(sC * sB * cA + cB * sA)],
+          [sC * cB * sA + sB * cA, cC * sA, cB * cA - sC * sB * sA]];
+}
+const m3 = (a, b) => a.map(row => [0, 1, 2].map(j => row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j]));
+const mv = (m, v) => [0, 1, 2].map(i => m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]);
+const T12 = a => ((a >> 4) & 0xFFF) * 2 * Math.PI / 4096;
+const COS = a => Math.round(16384 * Math.cos(T12(a))), SIN = a => Math.round(16384 * Math.sin(T12(a)));
+function easing(f, b, c) {
+  const th = f * 32, k1 = 2 * c + 0x200 - 2 * b, h = 0x2000 - Math.trunc(COS(th) / 2);
+  if (th < 0x4000) return (h * k1 + SIN(th) * 2 * b + 0x2000) >> 14;
+  return ((h * k1 + (0x4000 - COS(th - 0x4000)) * (0x200 - 2 * c) + 0x2000) >> 14) + 2 * b;
+}
+const s16 = v => (v << 16) >> 16;
+function objAngles(anim, time) {
+  const times = anim.times, keys = anim.keys, n = keys.length;
+  if (n === 1 || time <= times[0]) return keys[0];
+  let i = 0; while (i < n - 2 && time > times[i + 1]) i++;
+  const span = Math.max(times[i + 1] - times[i], 1), f = Math.min(Math.max(Math.trunc((time - times[i]) * 1024 / span), 0), 1024);
+  const e = anim.ease || [], y = e.length >= 2 * i + 2 ? easing(f, e[2 * i], e[2 * i + 1]) : f;
+  return keys[i].map((a, c) => a.map((v, j) => v + ((s16(keys[i + 1][c][j] - v) * y) >> 10)));
+}
+function placeObject(o, time, groups) {          // adds the object's textured triangles to groups
+  const end = o.anim ? o.anim.times[o.anim.times.length - 1] || 1 : 1;
+  const ang = o.anim ? objAngles(o.anim, time % end) : null, P = rotation(o.angles[0], o.angles[1], o.angles[2]), world = [];
+  o.nodes.forEach((n, i) => {
+    const a = ang && n.channel >= 0 && ang[n.channel] ? ang[n.channel] : (n.parent < 0 ? [0, 0, 0] : n.rest);
+    const R = rotation(Math.round(a[0]), Math.round(a[1]), Math.round(a[2]));
+    if (n.parent < 0) { const off = mv(P, n.offset); world.push({ R: m3(P, R), T: [o.pos[0] + off[0], o.pos[1] + off[1], o.pos[2] + off[2]] }); }
+    else { const p = world[n.parent], off = mv(p.R, n.offset); world.push({ R: m3(p.R, R), T: [off[0] + p.T[0], off[1] + p.T[1], off[2] + p.T[2]] }); }
+    if (n.mesh < 0) return;
+    const m = models.meshes[n.mesh], w = world[i];
+    const pts = m.vertices.map(v => { const q = mv(w.R, v); return [q[0] + w.T[0], -(q[1] + w.T[1]), q[2] + w.T[2]]; });
+    for (const t of m.tris) {
+      const [a0, b0, c0, page, pal, u0, v0, u1, v1, u2, v2] = t;
+      if (page < 0 || pal < 0) continue;
+      const key = page + "/" + pal;
+      if (!groups.has(key)) groups.set(key, { page, pal, data: [] });
+      const g = groups.get(key).data;
+      for (const [vi, u, vv] of [[a0, u0, v0], [b0, u1, v1], [c0, u2, v2]]) { const p = pts[vi] || [0, 0, 0];
+        g.push(p[0], p[1], p[2], (u + 0.5) / 256, (vv + 0.5) / 256, 1); }
+    }
+  });
+}
+function upload(groups, usage) {
+  const out = [];
+  for (const g of groups.values()) {
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.data), usage);
+    out.push({ buf, n: g.data.length / 6, tex: glTex[g.page + "/" + g.pal] || null });
+  }
+  return out;
+}
+const placed = () => models && models.objects ? models.objects.filter(o => o.sectors && o.sectors.length) : [];
+async function buildObjects() {
+  for (const b of [...objBatches, ...animBatches]) gl.deleteBuffer(b.buf);
+  objBatches = []; animBatches = [];
+  if (!models || !$("objects").checked) return;
+  for (const o of placed()) for (const n of o.nodes) if (n.mesh >= 0)
+    for (const t of models.meshes[n.mesh].tris) if (t[3] >= 0 && t[4] >= 0) await texture(t[3], t[4]);
+  const still = new Map(), moving = new Map(), animate = $("animobj").checked;
+  for (const o of placed()) placeObject(o, objT, o.anim && animate ? moving : still);
+  objBatches = upload(still, gl.STATIC_DRAW);
+  animBatches = upload(moving, gl.DYNAMIC_DRAW);
+}
+function tickObjects(now) {
+  const dt = now - objLast; objLast = now;
+  if (models && $("objects").checked && $("animobj").checked && animBatches.length) {
+    objT += dt * 0.06 * 60 / 1000 * 25;
+    const moving = new Map();
+    for (const o of placed()) if (o.anim) placeObject(o, objT, moving);
+    for (const b of animBatches) gl.deleteBuffer(b.buf);
+    animBatches = upload(moving, gl.DYNAMIC_DRAW);
+    draw();
+  }
+  requestAnimationFrame(tickObjects);
+}
+
+// ---------- object triggers (lev_triggers.py, exported by lev_models.py): what sets each object off ----------
+// A post above each object in the colour of its first trigger; lines from what sets it off (a step
+// sector's centre, another object, a character's start position) to the object; outlines: step sectors
+// (green), sectors that wake a character (pink), walls that break (red), where a moving object arrives
+// (cyan). The list explains each object; click an entry to go there.
+const KIND = { step: [0.3, 0.95, 0.45], strike: [1, 0.62, 0.2], fire: [1, 0.3, 0.2], character: [0.95, 0.45, 0.85],
+  event229: [0.8, 0.35, 1], script: [1, 0.92, 0.3], boss: [0.8, 0.15, 0.2], object: [0.55, 0.6, 1], radius: [0.85, 0.6, 0.35],
+  start: [0.6, 0.6, 0.6], hazard: [1, 0.5, 0.5], none: [1, 1, 1], walls: [1, 0.2, 0.2], arrive: [0.3, 0.9, 1] };
+const KIND_TEXT = { step: "the hero walks into a sector", strike: "a blow", fire: "fire or an explosion",
+  character: "a character waking", event229: "a character's animation (event 229)", script: "a script (deaths, the hero's sector)",
+  boss: "the boss", object: "another object", radius: "an object breaking nearby", start: "runs from the start",
+  hazard: "hurts on touch, needs no trigger", none: "no trigger found" };
+const ORDER = ["step", "strike", "fire", "character", "event229", "script", "boss", "object", "radius", "hazard", "none", "start"];
+let selBuf = null;
+const hexc = c => "#" + c.map(v => Math.round(v * 255).toString(16).padStart(2, "0")).join("");
+const trigObjects = () => models && models.objects ? models.objects.filter(o => o.trigger) : [];
+function inPoly(poly, x, z) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [x1, z1] = poly[i], [x2, z2] = poly[j];
+    if ((z1 > z) !== (z2 > z) && x < (x2 - x1) * (z - z1) / (z2 - z1) + x1) c = !c;
+  }
+  return c;
+}
+function floorAt(x, z) {             // characters: the game sets their height at run time, from the floor
+  for (const s of level.sectors) { const b = s.box;
+    if (x >= b[0] && x <= b[1] && z >= b[2] && z <= b[3] && inPoly(s.outline, x, z)) return s.floor ?? s.floor2 ?? 0; }
+  return 0;
+}
+const objBase = o => [o.pos[0], -o.pos[1], o.pos[2]];
+const objTop = o => [o.pos[0], -o.pos[1] + 400, o.pos[2]];
+const charTop = c => [c.pos[0], floorAt(c.pos[0], c.pos[1]) + 300, c.pos[1]];
+function triggerLines() {            // kind -> flat list of line end points
+  const by = new Map(), push = (kind, a, b) => { if (!by.has(kind)) by.set(kind, []); by.get(kind).push(...a, ...b); };
+  if (!models || !models.objects) return by;
+  const key = models.sector_key || "i";          // N64 MAP20 / MAP22: sectors named by their N64 record
+  const secs = new Map(level.sectors.map(s => [s[key] ?? s.i, s]));   // (MAP22 has no other numbering)
+  const objs = new Map(trigObjects().map(o => [o.index, o]));
+  const chars = new Map((models.trigger_characters || []).map(c => [c.index, c]));
+  const y0 = s => (s.floor ?? s.floor2 ?? 0) + 6;
+  const centre = s => [(s.box[0] + s.box[1]) / 2, y0(s), (s.box[2] + s.box[3]) / 2];
+  const outline = (kind, n) => { const s = secs.get(n); if (!s) return; const o = s.outline;
+    o.forEach((a, k) => { const b = o[(k + 1) % o.length]; push(kind, [a[0], y0(s), a[1]], [b[0], y0(s), b[1]]); }); };
+  for (const o of trigObjects()) {
+    const t = o.trigger, top = objTop(o);
+    push(t.kind, objBase(o), top);
+    for (const tr of t.triggers) {
+      if (tr.kind === "step" && secs.has(tr.sector)) { outline("step", tr.sector); push("step", centre(secs.get(tr.sector)), top); }
+      if ((tr.kind === "object" || tr.kind === "radius") && objs.has(tr.index)) push(tr.kind, objTop(objs.get(tr.index)), top);
+      if (tr.kind === "character" && chars.has(tr.index)) push("character", charTop(chars.get(tr.index)), top);
+      if (tr.kind === "script") for (const c of tr.characters || []) if (chars.has(c)) push("script", charTop(chars.get(c)), top);
+    }
+    for (const ln of t.links) {
+      if (ln.to === "character" && chars.has(ln.index)) push("character", top, charTop(chars.get(ln.index)));
+      if (ln.to === "walls") outline("walls", ln.sector);
+    }
+    for (const f of t.follow || []) if (f.kind === "arrive") f.sectors.forEach(n => outline("arrive", n));
+  }
+  for (const c of chars.values()) {
+    const p = charTop(c); push("character", [p[0], p[1] - 300, p[2]], p);
+    (c.wake_sectors || []).forEach(n => outline("character", n));
+    for (const k of ["on_wake", "later"]) if (c[k].walls !== null) outline("walls", c[k].walls);
+  }
+  return by;
+}
+function fillTriggerPanel() {
+  const el = $("trig"), objs = trigObjects();
+  el.hidden = !$("triggers").checked;
+  if (!models || !models.objects) {
+    el.innerHTML = "<p>No object data for this level (run <code>lev_models.py</code>, for the N64 <code>n64_models.py export</code>).</p>"; return; }
+  const count = {}; for (const o of objs) count[o.trigger.kind] = (count[o.trigger.kind] || 0) + 1;
+  const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  let h = `<div class="legend"><b>${objs.length} objects with a behaviour record</b>, by what sets them off first:<br>` +
+    ORDER.filter(k => count[k]).map(k => `<span><i class="dot" style="background:${hexc(KIND[k])}"></i>${KIND_TEXT[k]} (${count[k]})</span>`).join("") +
+    `<br><span><i class="dot" style="background:${hexc(KIND.walls)}"></i>walls that break</span>` +
+    `<span><i class="dot" style="background:${hexc(KIND.arrive)}"></i>where a moving object arrives</span></div>`;
+  const shown = objs.filter(o => o.trigger.kind !== "start" || $("trigstart").checked)
+    .sort((a, b) => ORDER.indexOf(a.trigger.kind) - ORDER.indexOf(b.trigger.kind) || a.index - b.index);
+  for (const o of shown) {
+    const t = o.trigger, lines = [];
+    lines.push(`<span class="sub">set off by:</span> ` + (t.triggers.map(x => esc(x.text)).join("; ") || "nothing found"));
+    if (t.idle) lines.push(`<span class="sub">idle:</span> ${esc(t.idle)}`);
+    for (const f of t.follow || []) lines.push(`<span class="sub">its animation:</span> ${esc(f.text)}`);
+    if (!t.triggers.length || t.triggers.some(x => x.kind !== "start"))
+      for (const s of t.states) { const parts = (s.script ? [s.script] : []).concat(s.effects);
+        lines.push(`<span class="sub">${s.n === 3 ? "removed" : "state " + s.n}:</span> ` +
+          `${esc(parts.join("; ") || "nothing visible")}${s.then ? "; " + esc(s.then) : ""}`); }
+    h += `<div class="ent" data-i="${o.index}"><i class="dot" style="background:${hexc(KIND[t.kind])}"></i><b>object ${o.index}</b>` +
+      ` <span class="sub">ID ${t.id}${o.nodes.length ? "" : ", invisible"}</span><br>${lines.join("<br>")}</div>`;
+  }
+  for (const c of models.trigger_characters || []) {
+    const bits = [];
+    if (c.wake_sectors.length) bits.push(`wakes when the hero enters sector ${c.wake_sectors.join(", ")}`);
+    for (const [k, when] of [["on_wake", "on waking"], ["later", "when woken again"]]) {
+      if (c[k].object !== null) bits.push(`${when} sets off object ${c[k].object}`);
+      if (c[k].walls !== null) bits.push(`${when} breaks the walls of sector ${c[k].walls}`); }
+    h += `<div class="ent" data-c="${c.index}"><i class="dot" style="background:${hexc(KIND.character)}"></i><b>${esc(c.label)}</b>` +
+      ` <span class="sub">ID ${c.id}</span><br>${esc(bits.join("; ") || "named by an object's script")}</div>`;
+  }
+  el.innerHTML = h;
+  el.querySelectorAll(".ent").forEach(e => e.onclick = () => {
+    el.querySelectorAll(".ent.sel").forEach(x => x.classList.remove("sel")); e.classList.add("sel");
+    if (e.dataset.i !== undefined) focusAt(objBase(objs.find(x => x.index === +e.dataset.i)));
+    else { const c = models.trigger_characters.find(x => x.index === +e.dataset.c); focusAt([c.pos[0], floorAt(c.pos[0], c.pos[1]), c.pos[1]]); }
+  });
+}
+function focusAt(p) {                 // camera to a point, marked with a white post
+  if (selBuf) gl.deleteBuffer(selBuf);
+  selBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, selBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([p[0], p[1] - 100, p[2], p[0], p[1] + 1200, p[2]]), gl.STATIC_DRAW);
+  Object.assign(cam, { tx: p[0], ty: p[1], tz: p[2], dist: 2600, pitch: 0.6 }); draw();
+}
+
+// wall parts (docs/formats/map-sectors.md "Wall data"): A = lower wall (from the neighbour's floor up), B = middle
+// wall filling an opening (edge bit 8: the hero's blow breaks it; otherwise only a trigger), C = upper wall (a lintel
+// above an opening, the side under a second floor)
+const PART_TINT = { A: [0.72, 1, 0.72], B: [1, 0.42, 0.38], Bblow: [1, 0.72, 0.22], C: [0.6, 0.76, 1] };
+function partTint(s, f) {
+  const k = f.part === "B" ? (((s.edge_info[f.edge] || {}).bits & 8) ? "Bblow" : "B") : f.part;
+  return { key: k, rgb: PART_TINT[k] || [1, 1, 1] };
+}
+
+// sector flags (docs/formats/map-sectors.md "Flags"): outline the sectors with the chosen meaning.
+// (>>> 0: the flag word's top bits make JavaScript's bit results negative)
+const B = (f, m) => ((f & m) >>> 0);
+const FLAG_VIEW = {
+  "": { text: "none" },
+  deep: { text: "deep water (deadly)", test: f => B(f, 0xC0000000) === 0xC0000000 || B(f, 0x18000000) === 0x18000000 },
+  water: { text: "shallow water", test: f => B(f, 0xC0000000) === 0x80000000 || B(f, 0x18000000) === 0x10000000 },
+  fire: { text: "fire floor", test: f => B(f, 0xC0000000) === 0x40000000 || B(f, 0x18000000) === 0x08000000 },
+  blocked: { text: "blocked for the hero (0x800)", test: f => B(f, 0x800) !== 0 },
+  kick: { text: "obstacle a blow breaks (0x800 + 0x40)", test: f => B(f, 0x840) === 0x840 },
+  burn: { text: "obstacle fire breaks (0x800 + 0x80)", test: f => B(f, 0x880) === 0x880 },
+  people: { text: "blocked for the other characters (0x80000)", test: f => B(f, 0x80000) !== 0 },
+  closed: { text: "closed to the other characters (0x10000)", test: f => B(f, 0x10000) !== 0 },
+  hidden: { text: "floor not drawn until revealed (0x1000000 / 0x800000)", test: f => B(f, 0x1800000) !== 0 },
+  step: { text: "other footstep sound (0x20000000)", test: f => B(f, 0x20000000) !== 0 },
+  noprint: { text: "no footprints (0x200000)", test: f => B(f, 0x200000) !== 0 },
+  depth: { text: "floor sorted 100 units further (0x8)", test: f => B(f, 0x8) !== 0 },
+  subdiv: { text: "always subdivided, skipped by rays (0x20000)", test: f => B(f, 0x20000) !== 0 },
+  open: { text: "bits with no known reader (0x4, 0x400, 0x400000, 0x2000000, 0x4000000)", test: f => B(f, 0x6400404) !== 0 },
+  // word 1 (+0x04) fields, drawn in colours rather than one outline
+  light: { text: "light level of the first floor (word 1 bits 9-12): dark blue = dark … white = 128", special: "light" },
+  zones: { text: "visibility zones (word 1 bits 4-8): one colour per zone", special: "zones" },
+  maplines: { text: "edges drawn on the map screen (word 1 bits 23-30)", special: "maplines" },
+};
+const ZONE_COL = z => [0.35 + 0.65 * ((z * 0.37) % 1), 0.35 + 0.65 * ((z * 0.61) % 1), 0.35 + 0.65 * ((z * 0.83) % 1)];
+function specialLines(fv) {                            // colour -> line points, and a count, for the word-1 modes
+  const by = new Map(), add = (col, a, b, y) => { const k = col.join(); if (!by.has(k)) by.set(k, { col, arr: [] });
+    by.get(k).arr.push(a[0], y, a[1], b[0], y, b[1]); };
+  let n = 0;
+  for (const s of level.sectors) {
+    const w1 = s.word1 >>> 0, y = (s.floor ?? s.floor2 ?? s.ceiling ?? 0) + 6, o = s.outline;
+    let col = null, mask = 0xFF;
+    if (fv.special === "zones") { const z = (w1 >> 4) & 31; if (!z) continue; col = ZONE_COL(z); }
+    else if (fv.special === "light") {
+      if (!level.light_levels || s.floor === undefined) continue;
+      const L = Math.min((level.light_levels[(w1 >> 9) & 15] ?? 0) / 128, 1);
+      col = [0.15 + 0.85 * L, 0.15 + 0.85 * L, 0.45 + 0.55 * L].map(v => Math.round(v * 8) / 8);
+    } else { mask = (w1 >>> 23) & 0xFF; if (!mask) continue; col = [1, 0.95, 0.15]; }
+    n++;
+    o.forEach((a, k) => { if (mask >> k & 1) add(col, a, o[(k + 1) % o.length], y); });
+  }
+  return { groups: [...by.values()], n };
+}
+
+async function build() {
+  const groups = new Map(), wireData = [], edgeData = { wall: [], plain: [] };
+  const st = { tris: 0, surf: 0 }, useShade = $("shade").checked;
+  for (const s of level.sectors) {
+    for (const f of s.surfaces) {
+      if (!$(f.kind).checked) continue;
+      st.surf++;
+      const wall = f.kind === "wall";
+      const tint = wall && $("parts").checked ? partTint(s, f) : null;
+      const group = (page, pal, tile) => { const key = page + "/" + pal + "/" + tile + (tint ? "/" + tint.key : "");
+        if (!groups.has(key)) groups.set(key, { page, pal, tile, tint: tint && tint.rgb, data: [] }); return groups.get(key).data; };
+      const tri = (data, a, b, c, ua, va, ub, vb, uc, vc) => {
+        for (const [vi, u, v] of [[a, ua, va], [b, ub, vb], [c, uc, vc]]) { const p = f.verts[vi];
+          data.push(p[0], p[1], p[2], (u + 0.5) / 256, (v + 0.5) / 256, useShade ? (f.shade[vi] ?? 128) / 128 : 1); }
+        st.tris++;
+        for (const [x, y] of [[a, b], [b, c], [c, a]]) wireData.push(...f.verts[x], ...f.verts[y]); };
+      if (f.tile !== undefined && f.uv) {        // N64 floor / ceiling: per-vertex texel coordinates in a repeated tile
+        const data = group(f.page, f.pal, f.tile);
+        for (const t of f.tris) {
+          for (const vi of [t[0], t[1], t[2]]) { const p = f.verts[vi];
+            // the N64 colours its vertices with the shade byte, 255 = full brightness (N64 wall builder)
+            data.push(p[0], p[1], p[2], f.uv[vi][0] / 64, f.uv[vi][1] / 64, useShade ? (f.shade[vi] ?? 255) / 255 : 1); }
+          st.tris++;
+          for (const [x, y] of [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]) wireData.push(...f.verts[x], ...f.verts[y]);
+        }
+        continue;
+      }
+      for (const t of f.tris) tri(wall ? group(t[9], t[10]) : group(f.page, f.pal), t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]);
+      for (const q of f.quads) {             // PS1 quad order: 0 1 / 2 3 -> triangles (0,1,2) and (1,3,2)
+        const data = wall ? group(q[12], q[13]) : group(f.page, f.pal);
+        tri(data, q[0], q[1], q[2], q[4], q[5], q[6], q[7], q[8], q[9]);
+        tri(data, q[1], q[3], q[2], q[6], q[7], q[10], q[11], q[8], q[9]);
+      }
+    }
+    const y = s.floor ?? s.floor2 ?? s.ceiling;
+    if (y === undefined) continue;
+    const o = s.outline;
+    s.edge_info.forEach((e, k) => { const a = o[k], b = o[(k + 1) % o.length];
+      (e.bits ? edgeData.wall : edgeData.plain).push(a[0], y + 2, a[1], b[0], y + 2, b[1]); });
+  }
+  for (const b of batches) gl.deleteBuffer(b.buf);
+  batches = [];
+  for (const g of groups.values()) {
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.data), gl.STATIC_DRAW);
+    batches.push({ buf, n: g.data.length / 6, tint: g.tint, tex: g.page >= 0 && g.pal >= 0 ? await texture(g.page, g.pal, g.tile) : null });
+  }
+  for (const l of lines) gl.deleteBuffer(l.buf);
+  lines = [];
+  const addLines = (arr, colour, when) => { const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); lines.push({ buf, n: arr.length / 3, colour, when }); };
+  addLines(edgeData.plain, [0.35, 0.35, 0.42], "edges");
+  addLines(edgeData.wall, [0.95, 0.78, 0.3], "edges");
+  addLines(wireData, [0.3, 0.9, 0.9], "wire");
+  const [sx, sz] = level.start, sy = Math.max(...level.sectors.filter(s => s.floor !== undefined).map(s => s.floor));
+  addLines([sx, -2000, sz, sx, sy + 600, sz], [1, 0.3, 0.25], "always");
+  for (const [kind, arr] of triggerLines()) addLines(arr, KIND[kind] || [1, 1, 1], "triggers");
+  const fv = FLAG_VIEW[$("flag").value];             // highlighted sectors: a bright outline just above the floor
+  let flagged = 0;
+  if (fv && fv.special) {
+    const r = specialLines(fv);
+    for (const g of r.groups) addLines(g.arr, g.col, "always");
+    flagged = r.n;
+  } else if (fv && fv.test) {
+    const arr = [];
+    for (const s of level.sectors) {
+      if (!fv.test(s.flags)) continue;
+      flagged++;
+      const y = (s.floor ?? s.floor2 ?? s.ceiling ?? 0) + 6, o = s.outline;
+      o.forEach((a, k) => { const b = o[(k + 1) % o.length]; arr.push(a[0], y, a[1], b[0], y, b[1]); });
+    }
+    addLines(arr, [1, 0.95, 0.15], "always");
+  }
+  await buildObjects();
+  fillTriggerPanel();
+  const objs = placed();
+  $("stats").textContent = `${level.sectors.length} sectors, ${st.surf} surfaces, ${st.tris} triangles, ${batches.length} page/palette pairs` +
+    (models ? `; ${objs.length} placed objects (${objs.filter(o => o.anim).length} animated, ${trigObjects().length} with a behaviour record)` : "") +
+    (fv && (fv.test || fv.special) ? `; ${flagged} sectors: ${fv.text}` +
+      (fv.special === "light" && !level.light_levels ? " (no light table for this version)" : "") +
+      (fv.special === "zones" && level.zone_hides ? ` (${Object.keys(level.zone_hides).length} zones with a hide list)` : "") : "");
+  draw();
+}
+
+// ---------- draw ----------
+function draw() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h); gl.clearColor(0.07, 0.07, 0.09, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST); gl.useProgram(prog);
+  const mvp = mul(perspective(0.9, w / Math.max(h, 1), Math.max(cam.dist * 0.004, 4), cam.dist * 30 + radius * 4), view());
+  gl.uniformMatrix4fv(loc.mvp, false, mvp); gl.uniform1i(loc.tex, 0);
+  for (const b of [...batches, ...objBatches, ...animBatches]) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+    gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(loc.uv); gl.vertexAttribPointer(loc.uv, 2, gl.FLOAT, false, 24, 12);
+    gl.enableVertexAttribArray(loc.sh); gl.vertexAttribPointer(loc.sh, 1, gl.FLOAT, false, 24, 20);
+    if (b.tex) { gl.bindTexture(gl.TEXTURE_2D, b.tex); gl.uniform1f(loc.useTex, 1); } else gl.uniform1f(loc.useTex, 0);
+    gl.uniform4f(loc.tint, ...(b.tint || [1, 1, 1]), 1);
+    gl.drawArrays(gl.TRIANGLES, 0, b.n);
+  }
+  gl.disableVertexAttribArray(loc.uv); gl.disableVertexAttribArray(loc.sh); gl.vertexAttrib1f(loc.sh, 1);
+  gl.uniform1f(loc.useTex, 0);
+  for (const l of lines) {
+    if (l.when !== "always" && !$(l.when).checked) continue;
+    gl.bindBuffer(gl.ARRAY_BUFFER, l.buf); gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 12, 0);
+    gl.uniform4f(loc.tint, ...l.colour, 1); gl.drawArrays(gl.LINES, 0, l.n);
+  }
+  if (selBuf && $("triggers").checked) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, selBuf); gl.enableVertexAttribArray(loc.pos); gl.vertexAttribPointer(loc.pos, 3, gl.FLOAT, false, 12, 0);
+    gl.uniform4f(loc.tint, 1, 1, 1, 1); gl.drawArrays(gl.LINES, 0, 2);
+  }
+}
+
+// ---------- mouse ----------
+let drag = null;
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; cv.style.cursor = "grabbing"; });
+window.addEventListener("mouseup", () => { drag = null; cv.style.cursor = "grab"; });
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.pan) { const s = cam.dist / 700, cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    cam.tx -= dx * s * cy; cam.tz += dx * s * sy; cam.tx -= dy * s * sy; cam.tz -= dy * s * cy; }
+  else { cam.yaw -= dx * 0.008; cam.pitch = Math.max(-1.5, Math.min(1.55, cam.pitch + dy * 0.008)); }
+  draw();
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); cam.dist = Math.max(50, cam.dist * Math.exp(e.deltaY * 0.0012)); draw(); }, { passive: false });
+window.addEventListener("resize", draw);
+
+function home() {
+  const [x0, x1, z0, z1] = level.extent, [lo, hi] = level.floor_range;
+  radius = Math.hypot(x1 - x0, z1 - z0) / 2;
+  Object.assign(cam, { tx: (x0 + x1) / 2, ty: (lo + hi) / 2, tz: (z0 + z1) / 2, dist: radius * 1.9, pitch: 0.9 }); draw();
+}
+function goStart() {
+  const [sx, sz] = level.start;
+  const here = level.sectors.find(s => s.floor !== undefined && sx >= s.box[0] && sx <= s.box[1] && sz >= s.box[2] && sz <= s.box[3]);
+  Object.assign(cam, { tx: sx, ty: here ? here.floor : cam.ty, tz: sz, dist: 2500, pitch: 0.55 }); draw();
+}
+
+// ---------- loading ----------
+async function loadLevel() {
+  level = await (await fetch(`/data/maps/${VERSION}/${$("level").value}`)).json();
+  texMeta = await (await fetch(`/data/textures/${VERSION}/${level.texture_dir}/meta.json`)).json();
+  pageIdx = {}; for (const k in glTex) gl.deleteTexture(glTex[k]); glTex = {};
+  try { const r = await fetch(`/data/models/${VERSION}/${level.texture_dir}.json`); models = r.ok ? await r.json() : null; }
+  catch (e) { models = null; }                     // no model export: no objects
+  objT = 0;
+  if (selBuf) { gl.deleteBuffer(selBuf); selBuf = null; }
+  await build(); home();
+}
+(async () => {
+  try {
+    const have = [];
+    for (const v of Object.keys(VERSIONS)) if ((await fetch(`/data/maps/${v}/index.json`)).ok) have.push(v);
+    $("version").innerHTML = have.map(v => `<option value="${v}">${VERSIONS[v]}</option>`).join("");
+    VERSION = have[0];
+    const fillLevels = async () => {
+      const keep = $("level").value;
+      const idx = await (await fetch(`/data/maps/${VERSION}/index.json`)).json();
+      $("level").innerHTML = idx.map(x => `<option value="${x.file}">${x.file.replace(".json", "").replace("_", ".")} (${x.sectors} sectors)` +
+        `${/^MAP20/.test(x.file) ? " - hidden menu test room (nameless cheat)" : /^MAP21/.test(x.file) ? " - main-menu backdrop" : ""}</option>`).join("");
+      if (keep && idx.some(x => x.file === keep)) $("level").value = keep;
+    };
+    await fillLevels();
+    $("version").onchange = async () => { VERSION = $("version").value; await fillLevels(); await loadLevel(); };
+    $("level").onchange = loadLevel;
+    ["floor", "floor2", "ceiling", "wall", "parts", "shade", "objects", "animobj"].forEach(id => $(id).onchange = build);
+    requestAnimationFrame(tickObjects);
+    ["edges", "wire"].forEach(id => $(id).onchange = draw);
+    $("flag").innerHTML = Object.entries(FLAG_VIEW).map(([k, v]) => `<option value="${k}">${v.text}</option>`).join("");
+    $("flag").onchange = build;
+    $("triggers").onchange = () => { fillTriggerPanel(); draw(); };
+    $("trigstart").onchange = fillTriggerPanel;
+    $("home").onclick = home; $("startbtn").onclick = goStart;
+    await loadLevel();
+  } catch (e) {
+    $("err").textContent = `Could not load the level (${e}). Run tools/formats/lev_map.py VERSION --all first.`;
+  }
+})();
+</script>
+</body>
+</html>

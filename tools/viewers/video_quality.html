@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Video quality: the same frame in every version</title>
+<!--
+  Viewer for tools/formats/video_quality.py. Shows the same video frame as each version stores
+  or shows it, side by side, with a magnified crop and the measurements of that frame.
+  Data: /data/videos/quality/stills.json (+ PNGs), pictures.json and sound.json, written by
+  `video_quality.py stills | pictures | sound` into work/viewers/videos/quality/ (game data, local only).
+  Served by tools/viewers/serve.py: http://127.0.0.1:8765/video_quality.html
+-->
+<style>
+  :root { color-scheme: dark; --bg:#15161a; --panel:#1e2026; --line:#30333c; --text:#e6e6e6; --dim:#9aa0aa; --acc:#c7a35a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, "Segoe UI", sans-serif; }
+  header { padding:14px 18px; border-bottom:1px solid var(--line); background:var(--panel); }
+  h1 { font-size:17px; margin:0 0 6px; font-weight:600; }
+  h2 { font-size:15px; margin:22px 0 8px; font-weight:600; }
+  .note { color:var(--dim); font-size:13px; max-width:1150px; }
+  .note b { color:var(--acc); font-weight:600; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; margin-top:10px; }
+  label { color:var(--dim); font-size:13px; }
+  select { background:#111216; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:3px 8px; font:inherit; }
+  #info { font-family:Consolas, monospace; color:var(--acc); font-size:13px; }
+  main { padding:16px 18px 0; display:grid; gap:16px; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); }
+  figure { margin:0; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px; }
+  figcaption { font-size:12px; color:var(--dim); margin-bottom:6px; }
+  figcaption b { color:var(--text); font-weight:600; font-size:13px; }
+  canvas { display:block; width:100%; image-rendering:pixelated; background:#000; }
+  canvas.full { cursor:crosshair; aspect-ratio:4 / 3; }
+  canvas.crop { margin-top:8px; aspect-ratio:4 / 3; }
+  table { border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+  td, th { padding:2px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  th { color:var(--dim); font-weight:500; }
+  td:first-child, th:first-child { text-align:left; }
+  figure table { width:100%; margin-top:8px; }
+  section { padding:0 18px 40px; }
+  .err { color:#e07a6a; padding:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Video quality: the same frame in every version</h1>
+  <div class="note">
+    Each comparison shows one picture as the versions store it: <b>PS1</b> = Sony's MDEC video decoded in 24-bit colour
+    (as the console shows it), <b>PC</b> = Kalisto's CRH as stored (5 bits per colour channel, at most 32 steps),
+    <b>PC shown</b> = the PC colours after the game's display table (saturation &times; 0.8; the exact rounding is a
+    HYPOTHESIS). Frames were matched by <code>tools/formats/video_quality.py</code>, from the darkest to the brightest
+    matched picture. <b>Click</b> a picture to choose the magnified area; <b>brighten</b> multiplies every value by 4 to
+    show the steps in dark areas. For Japan's intro the numbers cover the top 160 rows only (above its burned-in
+    subtitles). The pictures are local exports of your own game files: never published.
+  </div>
+  <div class="controls">
+    <label>Comparison <select id="pair"></select></label>
+    <label>Frame <select id="frame"></select></label>
+    <label>Magnify <select id="zoom"><option value="2">2&times;</option><option value="4" selected>4&times;</option><option value="8">8&times;</option></select></label>
+    <label><input type="checkbox" id="boost"> brighten &times;4</label>
+    <span id="info"></span>
+  </div>
+</header>
+<main id="figs"></main>
+<section id="tables"></section>
+<script>
+const BASE = "/data/videos/quality/";
+const COLS = ["levels", "black", "mid", "mean", "white", "colour", "blocks8", "blocks20", "detail", "fine"];
+const DESC = {
+  "PC": "CRH as stored: 5 bits per channel",
+  "PC shown": "after the PC's display table (model)",
+  "PS1 USA": "MDEC, shown in 24-bit colour",
+  "PS1 Japan": "MDEC, shown in 24-bit colour",
+};
+const NAMES = { win_iso: "PC", ps1_usa: "PS1 USA", ps1_jpn: "PS1 Japan" };
+let items = [], groups = new Map(), current = null, centre = [160, 120], images = {};
+
+const $ = id => document.getElementById(id);
+const fmt = v => (v === null || v === undefined || Number.isNaN(v)) ? "-" : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(2));
+
+function groupKey(it) { return `${it.video}|${it.a}|${it.b}`; }
+function groupLabel(it) {
+  if (!it.b) return `${it.video}: ${NAMES[it.a]} alone (${it.note})`;
+  return `${it.video}: ${NAMES[it.a]} vs ${NAMES[it.b]}` + (it.note ? ` (${it.note})` : "");
+}
+
+function loadImage(src) {
+  return new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = bad; im.src = src; });
+}
+
+function pixels(im, boost) {
+  const c = document.createElement("canvas");
+  c.width = im.width; c.height = im.height;
+  const g = c.getContext("2d");
+  g.drawImage(im, 0, 0);
+  if (boost) {
+    const d = g.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < d.data.length; i += 4) {
+      d.data[i] = Math.min(255, d.data[i] * 4); d.data[i + 1] = Math.min(255, d.data[i + 1] * 4); d.data[i + 2] = Math.min(255, d.data[i + 2] * 4);
+    }
+    g.putImageData(d, 0, 0);
+  }
+  return c;
+}
+
+function draw() {
+  if (!current) return;
+  const boost = $("boost").checked, zoom = +$("zoom").value;
+  const cw = Math.round(320 / zoom), ch = Math.round(240 / zoom);
+  const x0 = Math.max(0, Math.min(320 - cw, Math.round(centre[0] - cw / 2)));
+  const y0 = Math.max(0, Math.min(240 - ch, Math.round(centre[1] - ch / 2)));
+  for (const [name, im] of Object.entries(images)) {
+    const src = pixels(im, boost);
+    const full = document.querySelector(`canvas.full[data-name="${name}"]`);
+    const g = full.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    g.drawImage(src, 0, 0);
+    g.strokeStyle = "#c7a35a"; g.lineWidth = 1;
+    g.strokeRect(x0 + 0.5, y0 + 0.5, cw - 1, ch - 1);
+    if (current.rows && current.rows < 240) {
+      g.strokeStyle = "rgba(230,230,230,0.35)"; g.setLineDash([3, 3]);
+      g.beginPath(); g.moveTo(0, current.rows + 0.5); g.lineTo(320, current.rows + 0.5); g.stroke(); g.setLineDash([]);
+    }
+    const crop = document.querySelector(`canvas.crop[data-name="${name}"]`);
+    const h = crop.getContext("2d");
+    h.imageSmoothingEnabled = false;
+    h.drawImage(src, x0, y0, cw, ch, 0, 0, 320, 240);
+  }
+  $("info").textContent = `crop x ${x0}-${x0 + cw - 1}, y ${y0}-${y0 + ch - 1}` +
+    (current.b ? `   apart ${fmt(current.apart)} dB, shift ${fmt(current.shift)}` : "");
+}
+
+async function show(it) {
+  current = it;
+  const figs = $("figs");
+  figs.innerHTML = "";
+  images = {};
+  const order = Object.keys(it.files).sort((p, q) => (p.startsWith("PS1") ? 0 : 1) - (q.startsWith("PS1") ? 0 : 1));
+  for (const name of order) {
+    const frame = name.startsWith("PC") ? it.frame_a : (it.a === "ps1_jpn" && name === "PS1 Japan" ? it.frame_a : it.frame_b);
+    const fig = document.createElement("figure");
+    const m = it.measures[name] || {};
+    fig.innerHTML = `<figcaption><b>${name}</b> frame ${frame} &middot; ${DESC[name] || ""}</figcaption>
+      <canvas class="full" width="320" height="240" data-name="${name}"></canvas>
+      <canvas class="crop" width="320" height="240" data-name="${name}"></canvas>
+      <table><tr>${COLS.map(c => `<th>${c}</th>`).join("")}</tr><tr>${COLS.map(c => `<td>${fmt(m[c])}</td>`).join("")}</tr></table>`;
+    figs.appendChild(fig);
+    try { images[name] = await loadImage(BASE + it.files[name]); }
+    catch (e) { fig.insertAdjacentHTML("beforeend", `<div class="err">missing ${it.files[name]}</div>`); }
+  }
+  document.querySelectorAll("canvas.full").forEach(c => c.addEventListener("click", ev => {
+    const r = c.getBoundingClientRect();
+    centre = [(ev.clientX - r.left) / r.width * 320, (ev.clientY - r.top) / r.height * 240];
+    draw();
+  }));
+  draw();
+}
+
+function fillFrames() {
+  const list = groups.get($("pair").value) || [];
+  $("frame").innerHTML = list.map((it, i) => `<option value="${i}">${it.a === "win_iso" || it.a === "ps1_jpn" ? NAMES[it.a] : ""} ${it.frame_a}` +
+    (it.b ? ` / ${NAMES[it.b]} ${it.frame_b}` : "") + `  (brightness ${fmt((it.measures[NAMES[it.a]] || {}).mean)})</option>`).join("");
+  show(list[0]);
+}
+
+function tables(pictures, sound) {
+  let html = "<h2>Medians over all matched frames (video_quality.py pictures)</h2>";
+  for (const e of pictures) {
+    const title = e.b ? `${e.video}: ${NAMES[e.a]} vs ${NAMES[e.b]}, ${e.matched} frames matched, ${e.pairs.length} measured`
+                      : `${e.video}: ${NAMES[e.a]} alone, frames ${e.from}-${e.to - 1}, ${e.frames.length} measured`;
+    html += `<p class="note">${title}${e.note ? " &middot; " + e.note : ""}</p><table><tr><th>version</th>` +
+      COLS.map(c => `<th>${c}</th>`).join("") + `<th>brightness at 10/25/50/75/90/99 %</th></tr>`;
+    for (const [name, s] of Object.entries(e.summary)) {
+      html += `<tr><td>${name}</td>${COLS.map(c => `<td>${fmt(s[c])}</td>`).join("")}<td>${s.pct.map(v => v.toFixed(0)).join(" / ")}</td></tr>`;
+    }
+    html += "</table>";
+  }
+  if (sound) {
+    html += "<h2>Sound (video_quality.py sound)</h2><table><tr><th>video</th><th>version</th><th>rate</th><th>seconds</th>" +
+      "<th>level dBFS</th><th>peak</th><th>clipped</th><th>noise floor dBFS</th><th>99 % below Hz</th><th>above 9 kHz %</th><th>PC coarse steps %</th></tr>";
+    for (const r of sound) {
+      html += `<tr><td>${r.video}</td><td>${NAMES[r.version]}</td><td>${r.rate}</td><td>${r.seconds}</td><td>${fmt(r.level_dbfs)}</td>` +
+        `<td>${r.peak}</td><td>${r.clipped}</td><td>${fmt(r.noise_floor_dbfs)}</td><td>${r.bandwidth99_hz.toFixed(0)}</td>` +
+        `<td>${(r.above_9khz * 100).toFixed(2)}</td><td>${r.coarse_steps === undefined ? "-" : (r.coarse_steps * 100).toFixed(1)}</td></tr>`;
+    }
+    html += "</table>";
+  }
+  $("tables").innerHTML = html;
+}
+
+(async () => {
+  try {
+    items = (await (await fetch(BASE + "stills.json")).json()).items;
+  } catch (e) {
+    $("figs").innerHTML = `<div class="err">No stills found. Run: .venv\\Scripts\\python.exe -I tools\\formats\\video_quality.py stills</div>`;
+    return;
+  }
+  for (const it of items) {
+    const k = groupKey(it);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  $("pair").innerHTML = [...groups.entries()].map(([k, list]) => `<option value="${k}">${groupLabel(list[0])}</option>`).join("");
+  $("pair").addEventListener("change", fillFrames);
+  $("frame").addEventListener("change", () => show(groups.get($("pair").value)[+$("frame").value]));
+  $("zoom").addEventListener("change", draw);
+  $("boost").addEventListener("change", draw);
+  fillFrames();
+  let pictures = [], sound = null;
+  try { pictures = await (await fetch(BASE + "pictures.json")).json(); } catch (e) { /* not measured yet */ }
+  try { sound = await (await fetch(BASE + "sound.json")).json(); } catch (e) { /* not measured yet */ }
+  tables(pictures, sound);
+})();
+</script>
+</body>
+</html>
