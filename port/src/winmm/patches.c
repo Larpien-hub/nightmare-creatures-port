@@ -2214,6 +2214,33 @@ static int patch_raw(DWORD at, const BYTE *expect, const BYTE *repl, int len)
     return 1;
 }
 
+/* ------------------------------------------------------------------ reduce_slots (B49) */
+
+/* The Reduce cheat (CHICO, game flag 0x20000) crashes the game when a level loads on Windows NT
+   and later. load_ffcd_file's Reduce code looks up each character type in the 40-slot character
+   table (0x8EA670) and reads the type byte [slot + 0x388] of every slot, empty ones (0) included:
+   address 0x388. Windows 95/98 kept that low memory readable (the DOS area), so the loop read a
+   meaningless byte and went on; NT-based Windows protect it, and the game stops there.
+   The fix rewrites the loop's 14 bytes at 0x42059B so that an empty slot is skipped:
+     original                             patched
+     8B30          mov esi,[eax]          8B30          mov esi,[eax]
+     33D2          xor edx,edx            85F6          test esi,esi
+     8A9688030000  mov dl,[esi+0x388]     7408          je 0x4205A9 (next slot)
+     3BD3          cmp edx,ebx            389E88030000  cmp [esi+0x388],bl
+     740B          je 0x4205B4 (found)    740B          je 0x4205B4 (found)
+   ebx is the type counter (0-37, so comparing its low byte is the same); edx is set again before
+   any later use (0x4205CC, 0x4205F2/F8, 0x42062E). */
+static int apply_reduce_slots(HMODULE exe)
+{
+    static const BYTE orig[14] = {0x8B, 0x30, 0x33, 0xD2, 0x8A, 0x96, 0x88, 0x03, 0x00, 0x00, 0x3B, 0xD3, 0x74, 0x0B};
+    static const BYTE fix[14] = {0x8B, 0x30, 0x85, 0xF6, 0x74, 0x08, 0x38, 0x9E, 0x88, 0x03, 0x00, 0x00, 0x74, 0x0B};
+    (void)exe;
+    if (!patch_raw(0x42059B, orig, fix, 14))
+        return 0;
+    ncp_log("  0042059B: the Reduce cheat's type look-up skips empty character slots (14 bytes)");
+    return 1;
+}
+
 static int apply_music_volume(HMODULE exe)
 {
     static const BYTE c1[5] = {0xE8, 0xBA, 0xF9, 0xFF, 0xFF};      /* 0x4344F1 call init_menu_sel */
@@ -8560,6 +8587,7 @@ static const NCP_PATCH patches[] = {
     {"attract_demos", "the title menu plays PS1 Europe's attract demos", 1, apply_attract_demos},
     {"focus_restore", "a lost focus no longer ends the game (B40)", 1, apply_focus_restore},
     {"registry_bounds", "a registry value too long for the game is refused, not written past its buffer (B41)", 1, apply_registry_bounds},
+    {"reduce_slots", "the Reduce cheat no longer crashes a level's start on modern Windows (B49)", 1, apply_reduce_slots},
     {"music_resume", "the music goes on where it paused, and a stinger stays a stinger (B43, B44)", 1, apply_music_resume},
     {"music_fades", "the music fades in and out as the game asks (B42)", 1, apply_music_fades},
     {"music_volume", "a Music Volume slider in place of Music On / Off, as on the PS1 (B42)", 1, apply_music_volume},
@@ -8621,7 +8649,7 @@ static const NCP_PATCH patches[] = {
 
 static const char *const g_classic_keep[] = {
     "registry_log", "no_cd", "settings_per_user", "saves_per_user", "frame_cap", "video_modes",
-    "direct3d_default", "focus_restore", "registry_bounds", "dpad", "port_menu"};
+    "direct3d_default", "focus_restore", "registry_bounds", "reduce_slots", "dpad", "port_menu"};
 
 /* the patches Enhanced does not turn on: each by its own [patches] line */
 static const char *const g_own_line[] = {

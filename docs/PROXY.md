@@ -143,6 +143,7 @@ may skip, and why that is safe, is worked out from the disassembly for each patc
 | `direct3d_default` | on | **Direct3D without the setup program's registry value**: `HAL_Enable` starts at 1 instead of 0, so the game no longer falls back to software when `HAL\EnableHAL` is missing. A stored `EnableHAL` = 0, or `-PC`, still chooses software |
 | `focus_restore` | on | **A lost focus no longer ends the game** (B40): when DirectDraw answers "not in front", the screen is left for later instead of a fatal error, and the drawing loops stop for the frame instead of spinning |
 | `registry_bounds` | on | **A registry value too long for the game is refused** (B41) instead of being read past the end of the game's buffer; the game keeps its default |
+| `reduce_slots` | on | **The Reduce cheat no longer crashes a level's start** (B49): its look-up of the character types skips empty slots (14 bytes at 0x42059B, section below). Kept in Classic mode, like the other crashes of modern Windows. CONFIRMED (runs "reduce b", "reduce c") |
 | `music_resume` | on | **The music goes on where it paused** (B43) after the pause menu or a lost focus, and a stinger stays a stinger (B44) |
 | `music_fades` | on | **The music fades as on the PS1** (B42): with the screen and between songs; a song starts when the picture comes, not during the loading screen |
 | `music_volume` | on | **A Music Volume slider** (B42) in Options and the pause options, as on the PS1 and N64, in place of Music On / Off |
@@ -655,6 +656,25 @@ How (CONFIRMED in code; bytes checked at every place):
   thread was sampled in that loop). The copy returns 0 after a skip, so fill, flip and blit stop
   for that frame; a lock (0 there means an error box) waits 10 ms and tries again, from the game
   loop, which handles messages in between.
+
+### `reduce_slots`: the Reduce cheat no longer crashes a level's start (B49)
+
+Why ([BUG_LIST.md](BUG_LIST.md) B49): with the Reduce cheat (`CHICO`, game flag 0x20000) on,
+`load_ffcd_file` (0x41FF00) shrinks the first characters, then, for each of the 38 character
+types, walks the 40-slot character table (0x8EA670) for a character of that type. Each slot's
+type is read at `[slot + 0x388]` with no check that the slot holds a character, so an empty
+slot (0) makes it read address 0x388: an access violation on Windows NT and later. Windows
+95/98 kept low memory readable (HYPOTHESIS: why it was not noticed in 1997).
+
+How (CONFIRMED in code; the 14 bytes are checked before they are changed): at 0x42059B the loop's
+`mov esi,[eax]; xor edx,edx; mov dl,[esi+0x388]; cmp edx,ebx; je found` becomes
+`mov esi,[eax]; test esi,esi; je next_slot; cmp [esi+0x388],bl; je found`: an empty slot is
+skipped, the rest of the routine is unchanged (`edx` is set again before any later use; the type
+counter `ebx` stays under 256).
+
+Test (runs "reduce a-c", 2026-12-22; `sound_mixer=1` with `[sound] test_reduce=1` keeps the flag
+on; Return every 3 s to a new game): without the patch "Exception (C0000005) at address $42059F"
+at the first level's load; with it Chelsea loads and plays, and the game quits normally.
 
 ### `registry_bounds`: a registry value too long for the game is refused (B41)
 

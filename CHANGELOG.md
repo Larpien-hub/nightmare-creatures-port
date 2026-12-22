@@ -4,6 +4,14 @@ All notable changes to this project. Newest first.
 
 ## After Phase 8
 
+### 2026-12-22: the Reduce cheat no longer crashes (B49)
+- New patch `reduce_slots` (on; kept in Classic mode): the Reduce cheat (`CHICO`) crashed every
+  level start on Windows NT and later ("Exception (C0000005) at address $42059F"). Its type look-up
+  in `load_ffcd_file` read `[slot + 0x388]` of empty character slots, address 0x388, which Windows
+  95/98 left readable. 14 bytes at 0x42059B now skip empty slots. CONFIRMED: runs "reduce b"
+  (crash without it) and "reduce c" (Chelsea plays with it); proxytest 198 checks, 0 failed.
+  Docs: BUG_LIST B49, PROXY.md, engine/cheats.md, engine/sound.md, PC_RUNS.md.
+
 ### 2026-12-22: the extras in the player installer
 - The installer now builds every extra the developers' game folder has, from the player's own
   files: the partner hero in all levels (MAP0-20, MAP22), the recreated Manche Tube (MAP22 with

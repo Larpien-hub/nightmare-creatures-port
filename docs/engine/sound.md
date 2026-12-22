@@ -122,7 +122,7 @@ our code; key on / off / status stay the game's, on its own tables, so the game'
 |---|---|---|
 | snd a | the game's own sound, Chelsea route, PC sound recorded | peak −0.3 dB, loudness −18.9 dB RMS |
 | snd b | `sound_mixer=1` | peak −0.1 dB, **−18.8 dB RMS**: the same loudness; 74 sounds in a minute, 9 would have been cut off; 0 late frames in play |
-| snd c | + Reduce flag forced from the start | **crash in `load_ffcd_file` (0x42059F)** at the level's start: the game's own Reduce code (it scales the first 4 characters, then looks up each character type in the 40-slot table 0x8EA670 and reads `[slot + 0x388]` without checking for an empty slot). HYPOTHESIS: an original PC bug with Reduce on when a level loads; not yet run without our patches |
+| snd c | + Reduce flag forced from the start | **crash in `load_ffcd_file` (0x42059F)** at the level's start: the game's own Reduce code (it scales the first 4 characters, then looks up each character type in the 40-slot table 0x8EA670 and reads `[slot + 0x388]` without checking for an empty slot). CONFIRMED an original PC bug on modern Windows (B49): fixed by patch `reduce_slots` (runs "reduce a-c", 2026-12-22) |
 | snd d | Reduce forced from 45 s (test aid `[sound] test_reduce=45`) | 13 and 16 starts at a pitch of their own |
 | snd e | as d, the pitched starts logged | `zombie4.WAV` at 2.0x; in the recording each logged start matches the file played at 2x (0.47-0.78 where it stands out of the mix) and not as recorded (0.08-0.10): **CONFIRMED heard at double pitch** |
 

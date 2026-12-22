@@ -36,7 +36,7 @@ below.
 |---|---|---|---|---|
 | `EVERYWHERE` | 8 `Start <level>` | (the gate, `+4` 0x2000) | a level chooser: left / right cycles through **all 20 levels** (the normal level select only reaches levels already played) | CONFIRMED |
 | `BOULON` | 0 `Unlimited` | `+4` 0x10000000 | lives and items are not used up (`GT_PersoLive`, `GT_PersoAct`, `GT_PersoActFiole`, `GT_UseHeroBoardItem` skip their decrements) | CONFIRMED |
-| `CHICO` | 1 `Reduce` | `+0` 0x20000 (N64: `+4` 0x800000, the bit its save stores as Reduce, CONFIRMED by running) | creature sounds play at double pitch (0x800 instead of 0x400, `GT_AnmPlaySoundPersoRnd`; not the hero's), and `GT_SetHeroFire_Perso` writes 1 instead of 2 into a state byte (+0x38a of its first argument). HYPOTHESIS: smaller creatures ("reduce") | partly |
+| `CHICO` | 1 `Reduce` | `+0` 0x20000 (N64: `+4` 0x800000, the bit its save stores as Reduce, CONFIRMED by running) | creature sounds play at double pitch (0x800 instead of 0x400, `GT_AnmPlaySoundPersoRnd`; not the hero's), and `GT_SetHeroFire_Perso` writes 1 instead of 2 into a state byte (+0x38a of its first argument). HYPOTHESIS: smaller creatures ("reduce"). On Windows NT and later it crashed every level start (B49, fixed by patch `reduce_slots`) | partly |
 | `GU` | 2 `Cut Body` | `+0` 0x8 | hits always cut a body part off (`GT_IsHeroCollideEnmy` → `GT_HeroCutBody`) | CONFIRMED |
 | `BRONKO` | 3 `Play Monster` | `+4` 0x1000 | loads each level's set 3: the player is that level's monster (`build_filename_cd`; `docs/formats/level-files.md`); no weapon trail, no health regulation | CONFIRMED |
 | `DAVID` | 4 `Disable Combos` | `+4` 0x20000 | `GT_TestEnchainement` returns before chaining moves: no combos | CONFIRMED |
