@@ -15,7 +15,7 @@
      /nomusic /noshortcuts`);
   2. `manche_tube.py --game work\extras_build\game`, then `--hero crowley`, then
      `partner.py --all --game ...` (about 40 min in Python);
-  3. `tools/publish/make_recipes.py --built work/extras_build/game --demos port/game/DEMO`
+  3. `tools/port/make_recipes.py --built work/extras_build/game --demos port/game/DEMO`
      (about 5 min; check the audit lines);
   4. `build.py installer`.
 * **After Phase 8 (2026-12-22): public snapshot on GitHub, still Private**:

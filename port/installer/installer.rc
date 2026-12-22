@@ -4,7 +4,7 @@
 
 101 RCDATA "port\\build\\WINMM.dll"
 102 RCDATA "port\\src\\winmm\\ncport.ini"
-// the extras' recipes (tools/publish/make_recipes.py): our own bytes and copy instructions
+// the extras' recipes (tools/port/make_recipes.py): our own bytes and copy instructions
 103 RCDATA "port\\installer\\extras.bin"
 
 VS_VERSION_INFO VERSIONINFO

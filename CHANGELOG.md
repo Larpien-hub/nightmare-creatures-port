@@ -9,7 +9,7 @@ All notable changes to this project. Newest first.
   files: the partner hero in all levels (MAP0-20, MAP22), the recreated Manche Tube (MAP22 with
   its loading picture), the Crowley prototype (MAP23) and, with an optional PS1 Europe `.cue`
   (`/ps1eur=`), the six attract demos with their reach tables.
-- How: `tools/publish/make_recipes.py` describes each built file as COPY ranges of the player's
+- How: `tools/port/make_recipes.py` describes each built file as COPY ranges of the player's
   original files plus our own bytes (204 files, 242 sources, 966,419 new bytes; packed level files
   described unpacked), LZMS-compressed into `port/installer/extras.bin` (543 KB, git-ignored),
   embedded by `build.py installer`. `port/installer/extras.c` checks every source and result by

@@ -26,7 +26,7 @@ Commands
   installer compile port/build/NightmareCreaturesPort-Setup.exe, the player's installer
             (port/installer/installer.c). It carries port/build/WINMM.dll and the default
             ncport.ini inside it, so run "winmm" first, and the extras' recipes
-            (port/installer/extras.bin: tools/publish/make_recipes.py). No game files go into it.
+            (port/installer/extras.bin: tools/port/make_recipes.py). No game files go into it.
   test      run proxytest.exe: it loads port/build/WINMM.dll next to the system's winmm.dll,
             checks that every export is there under its name and ordinal, and that calls through
             both give the same answers; it checks the music from files with three short, quiet
@@ -236,7 +236,7 @@ def cmd_installer(_args):
         print("no port/build/WINMM.dll: run 'winmm' first")
         return 1
     if not os.path.isfile(os.path.join(ROOT, "port", "installer", "extras.bin")):
-        print("no port/installer/extras.bin (the extras' recipes): run tools/publish/make_recipes.py first")
+        print("no port/installer/extras.bin (the extras' recipes): run tools/port/make_recipes.py first")
         return 1
     src = r"port\installer"
     if run_msvc("installer", [

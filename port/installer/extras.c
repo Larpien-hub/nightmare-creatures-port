@@ -4,7 +4,7 @@
    level (tools/port/partner.py), the recreated Manche Tube level MAP22 and the creature-hero
    prototype MAP23 (tools/port/manche_tube.py), and PS1 Europe's attract demos (tools/port/
    test_install.py demos). They are mostly the game's data, so they cannot be shipped built. Instead
-   tools/publish/make_recipes.py writes a recipe for each (port/installer/extras.bin, a resource of
+   tools/port/make_recipes.py writes a recipe for each (port/installer/extras.bin, a resource of
    the installer): COPY bytes from one of the player's original files, or ADD our own bytes. Here:
 
    1. Each source (an original level file, or a file of the PS1 Europe disc) is read and checked by
