@@ -28,10 +28,27 @@ This page is for players, not developers. You need no programming tools.
    **CD drive or folder...** or **Image file...** and choose your copy.
 4. **Install into:** the default is `C:\Games\Nightmare Creatures`. Avoid `Program Files`:
    Windows doesn't let old games write there.
-5. Leave **Copy the music** ticked, unless you'd rather save space.
-6. Click **Install**. From a disc image this takes under a minute. From a real CD it takes a
+5. **Optional:** if you also own the PlayStation version from Europe, choose its disc image
+   (`.cue`) in the second field. That adds its **attract demos**: the title screen then shows the
+   game playing itself, as on the PS1. Everyone else leaves this field empty.
+6. Leave **Copy the music** ticked, unless you'd rather save space.
+7. Click **Install**. From a disc image this takes under a minute. From a real CD it takes a
    few minutes, because the music has to be read off the disc.
-7. Start the game with the **Nightmare Creatures (port)** shortcut.
+8. Start the game with the **Nightmare Creatures (port)** shortcut.
+
+The installer also builds the port's **extras** from your own game files, the same ones the
+developers play with:
+
+* the **partner hero**: Nadia beside Ignatius, or Ignatius beside Nadia, as an AI companion in
+  every level (Port Options page 6, off until you turn the companion on);
+* **Manche Tube**, a recreated level: the game's designers cut it, and it's rebuilt here as new
+  content, clearly marked as such (Port Options page 4);
+* a **Crowley prototype**: Manche Tube played as Crowley (an experiment, `[game] manche_hero=1`
+  in `ncport.ini`).
+
+Your files are rebuilt by recipe: the installer copies parts of your own game files and adds our
+changes, then checks each result against the files we tested. If something in your copy differs,
+that extra is skipped and the log says so; the rest of the game is unaffected.
 
 Where the music comes from:
 
@@ -57,9 +74,8 @@ Where the music comes from:
 
 ### Known limits of this first installer
 
-* A few extras need files that the developer tools build and the installer doesn't make yet: the
-  recreated **Manche Tube** level, the **partner hero** levels and PS1 Europe's **attract demos**.
-  Their Port Options rows say *Not Built*; nothing else is affected.
+* With the PS1 Europe demos installed, the title screen plays them in turn before the intro, as
+  on PS1 Europe. To get the PC's intro every time instead, set `attract_demos=0` in `ncport.ini`.
 * Music from a physical CD drive hasn't been tested yet (see the table above).
 * Only the English Windows CD 1.0 is accepted.
 

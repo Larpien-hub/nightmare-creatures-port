@@ -4,7 +4,10 @@
    ------------
    It installs the game from the player's OWN copy (the Windows CD, version 1.0) and adds the
    port. It contains no game files: only the port's WINMM.dll and ncport.ini (our own work,
-   embedded as resources, see installer.rc).
+   embedded as resources, see installer.rc), and the recipes of the extras (extras.c: the partner
+   hero in every level, the recreated Manche Tube level, the Crowley prototype and, from the PS1
+   Europe disc if the player gives it, the attract demos), which rebuild them from the player's
+   own files and check each against the files built by our Python tools.
 
    1. The source, one of:
         * a CD drive or any folder with the CD's layout (DATA\NC.EXE, CRH\...), such as a
@@ -23,6 +26,7 @@
       GitHub release, checks its SHA-256, and takes DDraw.dll, D3DImm.dll and dgVoodoo.conf out
       of it with Windows' own tar.exe. dgVoodoo.conf gets our settings (full screen through
       dgVoodoo2, aspect ratio kept, no watermark, the game not allowed to switch the display).
+   4b. Builds the extras by recipe (extras.c).
    5. Writes WINMM.dll and ncport.ini (an existing ncport.ini is kept: the player's settings),
       shortcuts on the desktop and in the Start menu, and install.log + ncport_files.txt.
 
@@ -32,7 +36,7 @@
 
    Command line (for testing; the window is the normal way):
      NightmareCreaturesPort-Setup.exe /install /source=<path> /target=<folder> [/dgvoodoo=<zip>]
-                                      [/nomusic] [/noshortcuts]
+                                      [/ps1eur=<PS1 Europe .cue>] [/nomusic] [/noshortcuts]
      NightmareCreaturesPort-Setup.exe /uninstall /target=<folder>
    Exit code 0 = done. The log goes to <folder>\install.log either way.
 
@@ -50,6 +54,7 @@
 #include <shobjidl.h>
 #include <urlmon.h>
 #include <bcrypt.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -81,6 +86,7 @@ typedef struct {
     wchar_t source[MAX_PATH];
     wchar_t target[MAX_PATH];
     wchar_t dgv_zip[MAX_PATH];   /* a dgVoodoo2 zip given by the player; empty = download */
+    wchar_t ps1eur[MAX_PATH];    /* optional: the PS1 Europe disc's .cue, for the attract demos */
     int music, shortcuts;
 } Options;
 
@@ -877,6 +883,8 @@ static void shortcut_paths(wchar_t desk[MAX_PATH], wchar_t start[MAX_PATH])
     }
 }
 
+#include "extras.c"
+
 /* ------------------------------------------------------------------ install */
 
 typedef enum { SRC_NONE, SRC_CUE, SRC_ISO, SRC_CDTREE, SRC_INSTALLED } SourceKind;
@@ -1019,6 +1027,7 @@ static int do_install(Options *o)
         }
     }
     say(films > 0 ? L"Films: %d files." : L"Films: none found (the game skips its videos).", films);
+    extras_apply(o->target, o->ps1eur);
 
     say(L"Adding the port...");
     join(p, o->target, L"WINMM.dll");
@@ -1107,8 +1116,8 @@ static int do_uninstall(const wchar_t *target)
 
 /* ------------------------------------------------------------------ window */
 
-enum { ID_SRC = 10, ID_SRCDIR, ID_SRCFILE, ID_DST, ID_DSTDIR, ID_MUSIC, ID_SHORTCUTS, ID_INSTALL, ID_UNINSTALL };
-static HWND h_src, h_dst, h_music, h_short, h_install, h_uninstall;
+enum { ID_SRC = 10, ID_SRCDIR, ID_SRCFILE, ID_EU, ID_EUFILE, ID_DST, ID_DSTDIR, ID_MUSIC, ID_SHORTCUTS, ID_INSTALL, ID_UNINSTALL };
+static HWND h_src, h_eu, h_dst, h_music, h_short, h_install, h_uninstall;
 static Options g_opt;
 
 static DWORD WINAPI worker(LPVOID uninstall)
@@ -1144,7 +1153,7 @@ static void pick_folder(HWND edit, const wchar_t *title)
     d->lpVtbl->Release(d);
 }
 
-static void pick_image(void)
+static void pick_image(HWND edit)
 {
     wchar_t file[MAX_PATH] = L"";
     OPENFILENAMEW of = { sizeof of };
@@ -1153,7 +1162,7 @@ static void pick_image(void)
     of.lpstrFile = file;
     of.nMaxFile = MAX_PATH;
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    if (GetOpenFileNameW(&of)) SetWindowTextW(h_src, file);
+    if (GetOpenFileNameW(&of)) SetWindowTextW(edit, file);
 }
 
 /* A CD drive holding the game, for the first guess. */
@@ -1198,31 +1207,36 @@ static LRESULT CALLBACK wndproc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         h_src = add(L"EDIT", L"", ES_AUTOHSCROLL, 12, 80, 380, 24, ID_SRC);
         add(L"BUTTON", L"CD drive or folder...", BS_PUSHBUTTON, 398, 80, 104, 24, ID_SRCDIR);
         add(L"BUTTON", L"Image file...", BS_PUSHBUTTON, 506, 80, 102, 24, ID_SRCFILE);
-        add(L"STATIC", L"2. Install into (a folder you can write to; avoid Program Files):", 0, 12, 114, 596, 18, 0);
-        h_dst = add(L"EDIT", DEFAULT_TARGET, ES_AUTOHSCROLL, 12, 134, 486, 24, ID_DST);
-        add(L"BUTTON", L"Browse...", BS_PUSHBUTTON, 506, 134, 102, 24, ID_DSTDIR);
-        h_music = add(L"BUTTON", L"Copy the music (about 500 MB; needs the CD or a .cue/.bin image)", BS_AUTOCHECKBOX, 12, 166, 596, 20, ID_MUSIC);
-        h_short = add(L"BUTTON", L"Shortcuts on the desktop and in the Start menu", BS_AUTOCHECKBOX, 12, 188, 596, 20, ID_SHORTCUTS);
+        add(L"STATIC", L"Optional: the PS1 Europe disc image (.cue), only for its attract demos on the title screen:", 0, 12, 112, 596, 18, 0);
+        h_eu = add(L"EDIT", L"", ES_AUTOHSCROLL, 12, 132, 486, 24, ID_EU);
+        add(L"BUTTON", L"Image file...", BS_PUSHBUTTON, 506, 132, 102, 24, ID_EUFILE);
+        add(L"STATIC", L"2. Install into (a folder you can write to; avoid Program Files):", 0, 12, 166, 596, 18, 0);
+        h_dst = add(L"EDIT", DEFAULT_TARGET, ES_AUTOHSCROLL, 12, 186, 486, 24, ID_DST);
+        add(L"BUTTON", L"Browse...", BS_PUSHBUTTON, 506, 186, 102, 24, ID_DSTDIR);
+        h_music = add(L"BUTTON", L"Copy the music (about 500 MB; needs the CD or a .cue/.bin image)", BS_AUTOCHECKBOX, 12, 218, 596, 20, ID_MUSIC);
+        h_short = add(L"BUTTON", L"Shortcuts on the desktop and in the Start menu", BS_AUTOCHECKBOX, 12, 240, 596, 20, ID_SHORTCUTS);
         SendMessageW(h_music, BM_SETCHECK, BST_CHECKED, 0);
         SendMessageW(h_short, BM_SETCHECK, BST_CHECKED, 0);
-        h_install = add(L"BUTTON", L"Install", BS_DEFPUSHBUTTON, 12, 216, 120, 30, ID_INSTALL);
-        h_uninstall = add(L"BUTTON", L"Uninstall from that folder", BS_PUSHBUTTON, 140, 216, 170, 30, ID_UNINSTALL);
-        g_progress = add(PROGRESS_CLASSW, L"", 0, 320, 221, 288, 20, 0);
+        h_install = add(L"BUTTON", L"Install", BS_DEFPUSHBUTTON, 12, 268, 120, 30, ID_INSTALL);
+        h_uninstall = add(L"BUTTON", L"Uninstall from that folder", BS_PUSHBUTTON, 140, 268, 170, 30, ID_UNINSTALL);
+        g_progress = add(PROGRESS_CLASSW, L"", 0, 320, 273, 288, 20, 0);
         SendMessageW(g_progress, PBM_SETRANGE32, 0, 1000);
-        g_log = add(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 12, 254, 596, 220, 0);
+        g_log = add(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 12, 306, 596, 220, 0);
         guess_source();
         return 0;
     case WM_COMMAND:
         if (g_busy) return 0;
         switch (LOWORD(wp)) {
         case ID_SRCDIR: pick_folder(h_src, L"Choose the CD drive or the folder with the game"); break;
-        case ID_SRCFILE: pick_image(); break;
+        case ID_SRCFILE: pick_image(h_src); break;
+        case ID_EUFILE: pick_image(h_eu); break;
         case ID_DSTDIR: pick_folder(h_dst, L"Choose where to install"); break;
         case ID_INSTALL:
         case ID_UNINSTALL: {
             int un = LOWORD(wp) == ID_UNINSTALL;
             GetWindowTextW(h_src, g_opt.source, MAX_PATH);
             GetWindowTextW(h_dst, g_opt.target, MAX_PATH);
+            GetWindowTextW(h_eu, g_opt.ps1eur, MAX_PATH);
             g_opt.music = SendMessageW(h_music, BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_opt.shortcuts = SendMessageW(h_short, BM_GETCHECK, 0, 0) == BST_CHECKED;
             if (!g_opt.target[0] || (!un && !g_opt.source[0])) {
@@ -1290,14 +1304,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     int argc;
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    /* test aid: /rstest=FILE unpacks a packed level file, packs it again with rs_pack_c and writes
+       FILE.rstest.txt saying whether the result is the same bytes (tools/level/rs_pack.py's) */
+    if (argv && arg_value(argc, argv, L"/rstest")) {
+        const wchar_t *f = arg_value(argc, argv, L"/rstest");
+        size_t n = 0, un = 0, pn = 0;
+        unsigned char *raw = read_file(f, &n), *u = raw ? rs_unpack_c(raw, n, &un) : NULL;
+        unsigned char *pk = u ? rs_pack_c(u, un, &pn) : NULL;
+        wchar_t rep[MAX_PATH];
+        swprintf(rep, MAX_PATH, L"%s.rstest.txt", f);
+        FILE *o = _wfopen(rep, L"w");
+        int same = pk && pn == n && !memcmp(pk, raw, n);
+        if (o) { fprintf(o, "packed %zu, unpacked %zu, repacked %zu: %s\n", n, un, pn, same ? "SAME" : "DIFFERENT"); fclose(o); }
+        return same ? 0 : 1;
+    }
     if (argv && (has_arg(argc, argv, L"/install") || has_arg(argc, argv, L"/uninstall"))) {
         const wchar_t *s = arg_value(argc, argv, L"/source"), *t = arg_value(argc, argv, L"/target"),
-                      *z = arg_value(argc, argv, L"/dgvoodoo");
+                      *z = arg_value(argc, argv, L"/dgvoodoo"),
+                      *e = arg_value(argc, argv, L"/ps1eur");
         g_quiet = 1;
         if (!t) return 2;
         wcsncpy(g_opt.target, t, MAX_PATH - 1);
         if (s) wcsncpy(g_opt.source, s, MAX_PATH - 1);
         if (z) wcsncpy(g_opt.dgv_zip, z, MAX_PATH - 1);
+        if (e) wcsncpy(g_opt.ps1eur, e, MAX_PATH - 1);
         g_opt.music = !has_arg(argc, argv, L"/nomusic");
         g_opt.shortcuts = !has_arg(argc, argv, L"/noshortcuts");
         int ok;
@@ -1332,7 +1362,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     wc.lpszClassName = L"NCPortInstaller";
     wc.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
     RegisterClassW(&wc);
-    RECT r = { 0, 0, 620, 486 };
+    RECT r = { 0, 0, 620, 538 };
     AdjustWindowRect(&r, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE);
     HWND w = CreateWindowW(L"NCPortInstaller", APP_TITLE, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, inst, NULL);

@@ -39,3 +39,4 @@ desktop.ini
 
 # Third-party programs downloaded by tools/setup/get_third_party.sh (not ours)
 /tools/third_party/
+/port/installer/extras.bin

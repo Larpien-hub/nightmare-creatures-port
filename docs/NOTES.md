@@ -6,9 +6,18 @@
   `port/build/NightmareCreaturesPort-Setup.exe` (source `port/installer/`; CHANGELOG has what it
   does and the tests). Release flow: build `winmm` then `installer`, the user uploads the exe to a
   GitHub Release with `docs/releases/<version>.md` as the text (fill in its SHA-256). Players need
-  the repo to be Public. Open: music from a physical CD drive is untested; the installer does not
-  build Manche Tube, the partner levels or the attract demos (Python tools); the exe is unsigned
+  the repo to be Public. Open: music from a physical CD drive is untested; the exe is unsigned
   (SmartScreen warning).
+  **Extras by recipe** (same day): the installer builds the partner levels, Manche Tube, the
+  Crowley prototype and (optional PS1 Europe `.cue`) the attract demos. When a level tool or
+  their outputs change, rebuild the recipes before `build.py installer`:
+  1. a fresh install into `work/extras_build/game` (`/install /source=<PC cue or CD tree>
+     /nomusic /noshortcuts`);
+  2. `manche_tube.py --game work\extras_build\game`, then `--hero crowley`, then
+     `partner.py --all --game ...` (about 40 min in Python);
+  3. `tools/publish/make_recipes.py --built work/extras_build/game --demos port/game/DEMO`
+     (about 5 min; check the audit lines);
+  4. `build.py installer`.
 * **After Phase 8 (2026-12-22): public snapshot on GitHub, still Private**:
   `https://github.com/Larpien-hub/nightmare-creatures-port` (commit `b79011f`, pushed by the user).
   `tools/publish/snapshot.py "E:\Nightmare creatures Public"` rebuilds it from HEAD; commit and push

@@ -4,6 +4,25 @@ All notable changes to this project. Newest first.
 
 ## After Phase 8
 
+### 2026-12-22: the extras in the player installer
+- The installer now builds every extra the developers' game folder has, from the player's own
+  files: the partner hero in all levels (MAP0-20, MAP22), the recreated Manche Tube (MAP22 with
+  its loading picture), the Crowley prototype (MAP23) and, with an optional PS1 Europe `.cue`
+  (`/ps1eur=`), the six attract demos with their reach tables.
+- How: `tools/publish/make_recipes.py` describes each built file as COPY ranges of the player's
+  original files plus our own bytes (204 files, 242 sources, 966,419 new bytes; packed level files
+  described unpacked), LZMS-compressed into `port/installer/extras.bin` (543 KB, git-ignored),
+  embedded by `build.py installer`. `port/installer/extras.c` checks every source and result by
+  SHA-256, packs with a C copy of `tools/level/rs_pack.py` (byte-identical, CONFIRMED on MAP0.004,
+  MAP0.008, MAP10.004 by `/rstest=`; about 1 s a file against minutes in Python) and replaces a
+  level's files only when all of them came out right. Loading pictures drawn with GDI / GDI+.
+- Audit: the long runs of new bytes are only in MAP22/23 (our sector data, up to 8,195 bytes);
+  elsewhere at most 243 (the animation directory's new links); the demos are pure copies.
+- CONFIRMED (2026-12-22): a fresh build with the Python tools equals `port/game` (284 of 284
+  files); an install from the PC `.cue` + PS1 Europe `.cue` gives 272 of 272 level and demo files
+  identical to it, in 19 s for the whole install; the game starts (demos and Manche Tube found,
+  run `win_iso_installer_02`); uninstall removes it all. Not run by a person yet.
+
 ### 2026-12-22: player installer
 - `port/installer/installer.c` + `installer.rc`, built by `port/build.py installer` into
   `port/build/NightmareCreaturesPort-Setup.exe` (one file, about 620 KB, no administrator rights).

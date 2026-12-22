@@ -25,7 +25,8 @@ Commands
             Studio's 32-bit C compiler (found with vswhere). port/build/ is not in git.
   installer compile port/build/NightmareCreaturesPort-Setup.exe, the player's installer
             (port/installer/installer.c). It carries port/build/WINMM.dll and the default
-            ncport.ini inside it, so run "winmm" first. No game files go into it.
+            ncport.ini inside it, so run "winmm" first, and the extras' recipes
+            (port/installer/extras.bin: tools/publish/make_recipes.py). No game files go into it.
   test      run proxytest.exe: it loads port/build/WINMM.dll next to the system's winmm.dll,
             checks that every export is there under its name and ordinal, and that calls through
             both give the same answers; it checks the music from files with three short, quiet
@@ -234,6 +235,9 @@ def cmd_installer(_args):
     if not os.path.isfile(os.path.join(BUILD, "WINMM.dll")):
         print("no port/build/WINMM.dll: run 'winmm' first")
         return 1
+    if not os.path.isfile(os.path.join(ROOT, "port", "installer", "extras.bin")):
+        print("no port/installer/extras.bin (the extras' recipes): run tools/publish/make_recipes.py first")
+        return 1
     src = r"port\installer"
     if run_msvc("installer", [
             # the resource file names its files from the project root, where cmd runs
@@ -241,7 +245,8 @@ def cmd_installer(_args):
             rf"cl /nologo /W4 /O2 /MT /Foport\build\obj\ {src}\installer.c port\build\obj\installer.res "
             r"/Feport\build\NightmareCreaturesPort-Setup.exe /link /MACHINE:X86 /SUBSYSTEM:WINDOWS "
             r"/MANIFEST:EMBED /MANIFESTUAC:level='asInvoker' "
-            r"user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib ole32.lib urlmon.lib bcrypt.lib"]):
+            r"user32.lib gdi32.lib comctl32.lib comdlg32.lib shell32.lib ole32.lib urlmon.lib bcrypt.lib "
+            r"gdiplus.lib cabinet.lib"]):
         print("build FAILED")
         return 1
     print(r"built port\build\NightmareCreaturesPort-Setup.exe")
